@@ -233,7 +233,7 @@ cmd_listen(){
   publish
   # Fiecare mesaj: {"id":"...","decision":"approve|ignore"}. Doar propunerile existente pot fi decise.
   # homelab/actions/request: {"action":"update_ct","arg":"101"} din card -> propunere (validata ca orice alta)
-  pct exec $MQTT_CT -- mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -v -t homelab/actions/cmd -t homelab/actions/request | while IFS= read -r topic line; do
+  pct exec $MQTT_CT -- mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -v -t homelab/actions/cmd -t homelab/actions/request | while IFS=" " read -r topic line; do
     if [[ $topic == homelab/actions/request ]]; then
       act=$(jq -r '.action // empty' <<<"$line" 2>/dev/null); arg=$(jq -r '.arg // empty' <<<"$line" 2>/dev/null)
       [[ $act =~ ^[a-z_]{1,20}$ && $arg =~ ^[a-z0-9]{0,6}$ ]] || continue
