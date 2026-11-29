@@ -8,7 +8,14 @@
     "build": "rollup -c",
     "watch": "rollup -c --watch"
   },
-  "keywords": ["home-assistant", "lovelace", "custom-card", "homelab", "proxmox", "unifi"],
+  "keywords": [
+    "home-assistant",
+    "lovelace",
+    "custom-card",
+    "homelab",
+    "proxmox",
+    "unifi"
+  ],
   "author": "Vlad",
   "license": "MIT",
   "dependencies": {
