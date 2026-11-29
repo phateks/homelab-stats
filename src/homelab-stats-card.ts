@@ -2,7 +2,7 @@ import { LitElement, html, nothing, TemplateResult, PropertyValues, css } from "
 import { customElement, property, state } from "lit/decorators.js";
 import { HomeAssistant } from "custom-card-helpers";
 import { CARD_VERSION, Check, DEFAULTS, HomelabCardConfig, REPORT_GROUPS } from "./types";
-import { Model, ModelBuilder } from "./model";
+import { decideAction, Model, ModelBuilder } from "./model";
 import { tokens, shared, cardStyles, cardExtra } from "./styles";
 import {
   blockHead,
@@ -11,6 +11,7 @@ import {
   guestChip,
   historyTpl,
   netChip,
+  pendingTpl,
   problemTpl,
   reportSummaryChips,
   storageBars,
@@ -56,6 +57,8 @@ export class HomelabStatsCard extends LitElement {
   @property({ attribute: false }) public hass!: HomeAssistant;
   @state() private config!: HomelabCardConfig;
   @state() private sparks: Record<string, number[]> = {};
+  /** Decisions sent from this card, until the runbook sensor drops the item. */
+  @state() private sent: Record<string, string> = {};
 
   private model?: Model;
   private dialog?: HomelabStatsDialog;
@@ -63,6 +66,7 @@ export class HomelabStatsCard extends LitElement {
   private raf = 0;
   private sparkTimer?: number;
   private sparkFetchedAt = 0;
+  private deepLinkChecked = false;
 
   public static styles = [
     tokens,
@@ -112,18 +116,20 @@ export class HomelabStatsCard extends LitElement {
     super.connectedCallback();
     this.ro = new ResizeObserver(() => this.scheduleLayout());
     this.ro.observe(this);
+    window.addEventListener("location-changed", this.checkDeepLink);
     this.sparkTimer = window.setInterval(() => this.fetchSparks(true), SPARK_REFRESH_MS);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.ro?.disconnect();
+    window.removeEventListener("location-changed", this.checkDeepLink);
     if (this.sparkTimer) clearInterval(this.sparkTimer);
     cancelAnimationFrame(this.raf);
   }
 
   protected shouldUpdate(changed: PropertyValues): boolean {
-    if (changed.has("config") || changed.has("sparks")) return true;
+    if (changed.has("config") || changed.has("sparks") || changed.has("sent")) return true;
     const old = changed.get("hass") as HomeAssistant | undefined;
     if (!old || !this.config) return true;
     if (old.themes !== this.hass.themes) return true;
@@ -133,6 +139,35 @@ export class HomelabStatsCard extends LitElement {
 
   protected willUpdate(): void {
     if (this.hass && this.config) this.model = new ModelBuilder(this.hass, this.config).build();
+    const ids = new Set((this.model?.pending ?? []).map((p) => p.id));
+    if (Object.keys(this.sent).some((k) => !ids.has(k))) {
+      this.sent = Object.fromEntries(Object.entries(this.sent).filter(([k]) => ids.has(k)));
+    }
+  }
+
+  /** ?homelab=actions (or #homelab-actions) in the URL opens the popup on the Actions tab — used by the phone notifications. */
+  private checkDeepLink = () => {
+    if (!this.model || !this.isConnected) return;
+    const url = new URL(window.location.href);
+    const tab = url.searchParams.get("homelab") ?? (url.hash.startsWith("#homelab-") ? url.hash.slice(9) : null);
+    if (!tab) return;
+    url.searchParams.delete("homelab");
+    if (url.hash.startsWith("#homelab-")) url.hash = "";
+    window.history.replaceState(window.history.state, "", url.toString());
+    const t = (["live", "problems", "history", "actions"] as const).find((x) => x === tab) ?? "actions";
+    this.openDialog(t);
+  };
+
+  private async decide(id: string, decision: "approve" | "ignore", ev: Event) {
+    ev.stopPropagation();
+    this.sent = { ...this.sent, [id]: decision };
+    try {
+      await decideAction(this.hass, id, decision);
+    } catch (e) {
+      console.error("homelab-stats-card: decision failed", e);
+      const { [id]: _, ...rest } = this.sent;
+      this.sent = rest;
+    }
   }
 
   protected updated(): void {
@@ -149,6 +184,10 @@ export class HomelabStatsCard extends LitElement {
     }
     this.fetchSparks(false);
     this.scheduleLayout();
+    if (!this.deepLinkChecked && this.model) {
+      this.deepLinkChecked = true;
+      setTimeout(this.checkDeepLink, 300);
+    }
   }
 
   // ---------- sparklines (24h history from the recorder) ----------
@@ -212,6 +251,7 @@ export class HomelabStatsCard extends LitElement {
     if (!card || !fill) return;
     const blocks = [...fill.children] as HTMLElement[];
     const probBlock = fill.querySelector(".blk.problems") as HTMLElement | null;
+    const pendBlock = fill.querySelector(".blk.pending") as HTMLElement | null;
     const probItems = [...fill.querySelectorAll(".probs > .prob")] as HTMLElement[];
     const moreRow = fill.querySelector(".probs > .prob-more") as HTMLElement | null;
 
@@ -240,7 +280,7 @@ export class HomelabStatsCard extends LitElement {
     if (sized) {
       const over = () => card.scrollHeight > card.clientHeight + 1 || fill.scrollHeight > fill.clientHeight + 1;
       const steps: Array<() => void> = [];
-      for (const b of [...blocks].reverse()) if (b !== probBlock) steps.push(() => (b.hidden = true));
+      for (const b of [...blocks].reverse()) if (b !== probBlock && b !== pendBlock) steps.push(() => (b.hidden = true));
       steps.push(() => this.setAttribute("nospark", ""));
       if (probBlock) steps.push(() => probBlock.classList.add("compact-probs"));
       for (let i = probItems.length - 1; i >= 1; i--) {
@@ -252,6 +292,7 @@ export class HomelabStatsCard extends LitElement {
       steps.push(() => this.setAttribute("nosub", ""));
       steps.push(() => this.setAttribute("mini", ""));
       if (probBlock) steps.push(() => (probBlock.hidden = true));
+      if (pendBlock) steps.push(() => (pendBlock.hidden = true));
       for (const step of steps) {
         if (!over()) break;
         step();
@@ -274,7 +315,7 @@ export class HomelabStatsCard extends LitElement {
       const want = Math.max(0, this.config.blocks ?? DEFAULTS.blocks);
       let shown = 0;
       for (const b of blocks) {
-        if (b === probBlock) continue;
+        if (b === probBlock || b === pendBlock) continue;
         b.hidden = shown >= (probBlock ? Math.max(0, want - 1) : want);
         if (!b.hidden) shown++;
       }
@@ -283,6 +324,7 @@ export class HomelabStatsCard extends LitElement {
     }
 
     const hiddenBlocks = blocks.filter((b) => b.hidden && b !== probBlock).length;
+    void pendBlock;
     const hiddenProbs = probBlock?.hidden ? probItems.length : probItems.filter((p) => p.hidden).length;
     const moreN = root.querySelector(".more-n");
     if (moreN) moreN.textContent = hiddenBlocks + hiddenProbs ? `+${hiddenBlocks + hiddenProbs} în detalii` : "detalii";
@@ -401,9 +443,11 @@ export class HomelabStatsCard extends LitElement {
     const parts: string[] = [];
     if (m.nCrit) parts.push(`${m.nCrit} ${m.nCrit === 1 ? "eroare" : "erori"}`);
     if (m.nWarn) parts.push(`${m.nWarn} ${m.nWarn === 1 ? "atenționare" : "atenționări"}`);
+    if (m.pending.length) parts.push(`${m.pending.length} de aprobat`);
     if (!parts.length) parts.push("Totul ok");
-    const icon = m.nCrit ? "mdi:alert-octagon" : m.nWarn ? "mdi:alert" : "mdi:check-circle";
-    return html`<button class="badge" @click=${(e: Event) => this.openDialog(m.problems.length ? "problems" : "live", e)}>
+    const icon = m.nCrit ? "mdi:alert-octagon" : m.nWarn ? "mdi:alert" : m.pending.length ? "mdi:wrench-clock" : "mdi:check-circle";
+    const tab = m.pending.length ? "actions" : m.problems.length ? "problems" : "live";
+    return html`<button class="badge" @click=${(e: Event) => this.openDialog(tab, e)}>
       <ha-icon icon=${icon}></ha-icon>${parts.join(" · ")}
     </button>`;
   }
@@ -412,6 +456,13 @@ export class HomelabStatsCard extends LitElement {
   private renderBlocks(m: Model): TemplateResult[] {
     const out: TemplateResult[] = [];
     const r = m.report;
+    if (m.pending.length) {
+      const shown = m.pending.slice(0, 2);
+      out.push(html`<div class="blk pending" data-k="pending" @click=${(e: Event) => this.openDialog("actions", e)}>
+        <div class="pends">${shown.map((p) => pendingTpl(p, this.sent[p.id], (id, d, e) => this.decide(id, d, e)))}</div>
+        ${m.pending.length > shown.length ? html`<div class="muted">+${m.pending.length - shown.length} în Acțiuni</div>` : nothing}
+      </div>`);
+    }
     if (m.problems.length) out.push(this.problemsBlock(m.problems));
     if (m.guests.length) {
       const top = m.guests.slice(0, 5);

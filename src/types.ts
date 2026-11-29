@@ -33,6 +33,44 @@ export interface Report {
   history: HistoryDay[];
 }
 
+/** A runbook action waiting for approval (sensor.homelab_check_homelab_actions). */
+export interface PendingAction {
+  id: string;
+  ts: string;
+  action: string;
+  arg?: string;
+  target?: string;
+  desc?: string;
+  reason?: string;
+  by?: string;
+}
+
+/** One executed / ignored / expired runbook action. */
+export interface ActionLog {
+  ts: string;
+  action: string;
+  arg?: string;
+  target?: string;
+  reason?: string;
+  by?: string;
+  approved_by?: string;
+  ignored_by?: string;
+  ok: boolean;
+  result?: string;
+}
+
+/** Last agy analysis (sensor.homelab_check_homelab_agy). */
+export interface AgyResult {
+  ts?: string;
+  status: string;
+  summary?: string;
+  findings?: { problem: string; cause: string; normal: boolean }[];
+  proposal?: { action: string; arg?: string; reason?: string };
+  confidence?: string;
+  runbook?: string;
+  duration_s?: number;
+}
+
 export interface InternetCfg { latency?: string; status?: string }
 export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string }
 export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string }
@@ -41,6 +79,10 @@ export interface HomelabCardConfig {
   type: string;
   /** Daily report sensor published by homelab-check over MQTT. */
   entity: string;
+  /** Runbook state (pending approvals + history). */
+  actions_entity?: string;
+  /** Last agy analysis. */
+  agy_entity?: string;
   title?: string;
   stale_hours?: number;
   theme?: "auto" | "dark" | "light";
@@ -68,6 +110,8 @@ export interface HomelabCardConfig {
 export const DEFAULTS = {
   title: "Homelab",
   entity: "sensor.homelab_check_homelab_status",
+  actions_entity: "sensor.homelab_check_homelab_actions",
+  agy_entity: "sensor.homelab_check_homelab_agy",
   stale_hours: 26,
   sparklines: true,
   blocks: 3,

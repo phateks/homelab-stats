@@ -1,6 +1,6 @@
 import { html, nothing, svg, TemplateResult } from "lit";
-import { Check, chipLabel, Group, HistoryDay, REPORT_GROUPS, Sev, SEV_RANK, worst } from "./types";
-import { Guest, NetDevice, Tile, stateLabel } from "./model";
+import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, worst } from "./types";
+import { actionLabel, Guest, NetDevice, shortWhen, Tile, stateLabel } from "./model";
 
 /** Shared pieces used by both the card and the details dialog. */
 
@@ -150,4 +150,68 @@ export function streak(history: HistoryDay[]): string {
   for (let i = history.length - 1; i >= 0 && history[i].overall === "ok"; i--) n++;
   if (!history.length) return "";
   return n === history.length ? `fără probleme de ${n} ${n === 1 ? "zi" : "zile"}` : n ? `ok de ${n} ${n === 1 ? "zi" : "zile"}` : "probleme azi";
+}
+
+// ---------- actions (runbook + agy) ----------
+
+export type DecideFn = (id: string, decision: "approve" | "ignore", ev: Event) => void;
+
+/** A pending runbook action with Approve / Ignore buttons. */
+export function pendingTpl(p: PendingAction, sent: string | undefined, onDecide: DecideFn, full = false): TemplateResult {
+  const title = `${actionLabel(p.action)}${p.target ? ` · ${p.target}` : p.arg ? ` · ${p.arg}` : ""}`;
+  return html`<div class="pend ${full ? "full" : ""}">
+    <div class="pend-head">
+      <ha-icon icon=${p.by === "agy" ? "mdi:robot-outline" : "mdi:wrench-clock"}></ha-icon>
+      <span class="pend-title">${title}</span>
+      <span class="src">${p.by ?? "?"}</span>
+      <span class="pend-when">${shortWhen(p.ts)}</span>
+    </div>
+    ${p.reason ? html`<div class="pend-reason">${p.reason}</div>` : nothing}
+    <div class="pend-btns">
+      ${sent
+        ? html`<span class="muted">${sent === "approve" ? "Aprobat, se execută…" : "Ignorat"}</span>`
+        : html`<button class="btn ok" @click=${(e: Event) => onDecide(p.id, "approve", e)}><ha-icon icon="mdi:check"></ha-icon>Aprobă</button>
+            <button class="btn" @click=${(e: Event) => onDecide(p.id, "ignore", e)}><ha-icon icon="mdi:close"></ha-icon>Ignoră</button>`}
+    </div>
+  </div>`;
+}
+
+export function agyTpl(a: AgyResult): TemplateResult {
+  const conf: Record<string, string> = { high: "încredere mare", medium: "încredere medie", low: "încredere mică" };
+  return html`<div class="agy ${a.status !== "ok" ? "err" : ""}">
+    <div class="agy-sum">${a.summary ?? "—"}</div>
+    ${a.findings?.length
+      ? html`<div class="agy-finds">
+          ${a.findings.map(
+            (f) => html`<div class="agy-find">
+              <span class="pill ${f.normal ? "ok" : "warn"}">${f.normal ? "normal" : "de verificat"}</span>
+              <span><b>${f.problem}</b> — ${f.cause}</span>
+            </div>`
+          )}
+        </div>`
+      : nothing}
+    <div class="agy-meta">
+      ${a.proposal ? html`<span>Propunere: <b>${actionLabel(a.proposal.action)}${a.proposal.arg ? ` ${a.proposal.arg}` : ""}</b></span>` : nothing}
+      ${a.confidence ? html`<span>${conf[a.confidence] ?? a.confidence}</span>` : nothing}
+      ${a.runbook ? html`<span>${a.runbook}</span>` : nothing}
+    </div>
+  </div>`;
+}
+
+export function historyRowTpl(h: ActionLog): TemplateResult {
+  const who = h.ignored_by
+    ? "ignorat"
+    : h.approved_by === "auto"
+    ? "automat"
+    : h.approved_by
+    ? `aprobat (${h.approved_by})`
+    : "";
+  const status: Sev = h.ignored_by ? "ok" : h.ok ? "ok" : "crit";
+  return html`<div class="hrow ${status}" title=${h.reason ?? ""}>
+    <span class="dot"></span>
+    <span class="hrow-when">${shortWhen(h.ts)}</span>
+    <span class="hrow-what">${actionLabel(h.action)}${h.target ? ` · ${h.target}` : h.arg ? ` · ${h.arg}` : ""}</span>
+    <span class="hrow-who">${[h.by, who].filter(Boolean).join(" → ")}</span>
+    <span class="hrow-res">${h.result ?? ""}</span>
+  </div>`;
 }

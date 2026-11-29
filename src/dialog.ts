@@ -2,12 +2,12 @@ import { LitElement, html, nothing, css, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
-import { Model } from "./model";
+import { decideAction, Model, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { blockHead, checkChip, groupChecks, guestChip, historyTpl, netChip, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, blockHead, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { worst } from "./types";
 
-export type DialogTab = "live" | "problems" | "history";
+export type DialogTab = "live" | "problems" | "history" | "actions";
 
 /**
  * Details popup, appended to document.body by the card (so it is not clipped by the
@@ -19,6 +19,7 @@ export class HomelabStatsDialog extends LitElement {
   @property({ attribute: false }) public model!: Model;
   @property({ reflect: true, type: Boolean }) public light = false;
   @state() public tab: DialogTab = "live";
+  @state() private sent: Record<string, string> = {};
 
   static styles = [
     tokens,
@@ -83,6 +84,11 @@ export class HomelabStatsDialog extends LitElement {
       }
       .chips.wide { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
       .empty { color: var(--hc-sub); font-size: 13px; padding: 6px 2px; }
+      .pends { display: flex; flex-direction: column; gap: 6px; }
+      @media (max-width: 640px) {
+        .hrow { grid-template-columns: 8px 64px minmax(0, 1fr) minmax(0, 0.8fr); }
+        .hrow-res { display: none; }
+      }
     `,
   ];
 
@@ -107,9 +113,11 @@ export class HomelabStatsDialog extends LitElement {
     const parts: string[] = [];
     if (m.nCrit) parts.push(`${m.nCrit} ${m.nCrit === 1 ? "eroare" : "erori"}`);
     if (m.nWarn) parts.push(`${m.nWarn} ${m.nWarn === 1 ? "atenționare" : "atenționări"}`);
+    if (m.pending.length) parts.push(`${m.pending.length} de aprobat`);
     const tabs: [DialogTab, string, number][] = [
       ["live", "Live", 0],
       ["problems", "Probleme și raport", m.problems.length],
+      ...(m.hasActions || m.agy ? ([["actions", "Acțiuni", m.pending.length]] as [DialogTab, string, number][]) : []),
       ["history", "Istoric", 0],
     ];
     return html`
@@ -131,7 +139,13 @@ export class HomelabStatsDialog extends LitElement {
             </button>`
           )}
         </div>
-        <div class="body">${this.tab === "live" ? this.live(m) : this.tab === "problems" ? this.problems(m) : this.history(m)}</div>
+        <div class="body">${this.tab === "live"
+          ? this.live(m)
+          : this.tab === "problems"
+          ? this.problems(m)
+          : this.tab === "actions"
+          ? this.actions(m)
+          : this.history(m)}</div>
       </div>
     `;
   }
@@ -176,6 +190,46 @@ export class HomelabStatsDialog extends LitElement {
                 <div class="chips">${items.map((c) => checkChip(c))}</div>
               </div>`;
             })}
+          </div>`
+        : nothing}
+    `;
+  }
+
+  private async decide(id: string, decision: "approve" | "ignore", ev: Event) {
+    ev.stopPropagation();
+    this.sent = { ...this.sent, [id]: decision };
+    try {
+      await decideAction(this.hass, id, decision);
+    } catch (e) {
+      console.error("homelab-stats-dialog: decision failed", e);
+      const { [id]: _, ...rest } = this.sent;
+      this.sent = rest;
+    }
+  }
+
+  private actions(m: Model): TemplateResult {
+    const a = m.agy;
+    return html`
+      ${blockHead("mdi:wrench-clock", "De aprobat", "", m.pending.length ? `${m.pending.length}` : "nimic", m.pending.length ? "warn" : "ok")}
+      ${m.pending.length
+        ? html`<div class="pends">${m.pending.map((p) => pendingTpl(p, this.sent[p.id], (id, d, e) => this.decide(id, d, e), true))}</div>`
+        : html`<div class="empty">Nicio acțiune nu așteaptă aprobarea ta.</div>`}
+      ${a
+        ? html`<div>
+            ${blockHead("mdi:robot-outline", "Ultima analiză agy", "", shortWhen(a.ts), a.status === "ok" ? "" : "warn")}
+            ${agyTpl(a)}
+          </div>`
+        : nothing}
+      <div>
+        ${blockHead("mdi:history", "Acțiuni executate", "", m.history.length ? `ultimele ${m.history.length}` : "")}
+        ${m.history.length
+          ? html`<div class="hrows">${m.history.map((h) => historyRowTpl(h))}</div>`
+          : html`<div class="empty">Încă nicio acțiune.</div>`}
+      </div>
+      ${m.allowed.length
+        ? html`<div class="muted">
+            Permise: ${m.allowed.map((x) => `${x.action}${x.arg && x.arg !== "-" ? ` <${x.arg}>` : ""} (${x.policy === "safe" ? "automat" : "cu aprobare"})`).join(" · ")}.
+            Propunerile lui agy cer mereu aprobare.
           </div>`
         : nothing}
     `;

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - 2026-11-29
+### Added
+- Actions tab (pending approvals with Approve/Ignore, last agy analysis, action history) and pending block in the card.
+- `?homelab=actions` deep link; `actions_entity` / `agy_entity` options.
+- Runbook with allowlist and phone approval; agy analysis of the morning problems.
+
 ## [1.0.2] - 2026-11-29
 ### Fixed
 - Sections sizing when HA does not pass the cell height to the card.

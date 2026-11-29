@@ -42,7 +42,9 @@ Rough guide (Sections rows): 3 rows = mini tiles only · 4 rows = tiles · 6 row
 
 **Incident mode:** problems come first, worst first. A cause and its effects are one entry (e.g. *VM 111 stopped ↳ Frigate down, cameras 0 fps*; *Dobro offline ↳ U6 offline*). If they do not fit: compact rows, then *“+N problems (k critical)”* which opens the popup.
 
-**Popup** (bottom sheet on phones, centred dialog elsewhere): *Live* (all guests with CPU/RAM, all UniFi devices), *Problems & report* (everything from the 08:00 check), *History* (last 7 days).
+**Popup** (bottom sheet on phones, centred dialog elsewhere): *Live* (all guests with CPU/RAM, all UniFi devices), *Problems & report* (everything from the 08:00 check), *Actions* (runbook proposals waiting for approval with **Approve / Ignore** buttons, the last agy analysis, executed actions), *History* (last 7 days).
+
+A pending action also shows at the top of the card itself, with the same buttons. Opening a dashboard URL with `?homelab=actions` (e.g. `/dashboard-dacia/0?homelab=actions`) opens the popup on the Actions tab — the phone notifications use it, so a simple tap is enough.
 
 Every problem and section is tagged **LIVE** (from HA entities, now) or **08:00** (from the daily report).
 
@@ -123,6 +125,8 @@ cp scripts/agy-analyze.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/ag
 type: custom:homelab-stats-card
 entity: sensor.homelab_check_homelab_status
 # title: Homelab
+# actions_entity: sensor.homelab_check_homelab_actions   # runbook (pending + history)
+# agy_entity: sensor.homelab_check_homelab_agy           # last agy analysis
 # sparklines: true
 # blocks: 3            # extra blocks in masonry dashboards
 # height: 420          # optional fixed height (px or CSS length); overrides Sections rows

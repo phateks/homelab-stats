@@ -11,6 +11,14 @@ const SCHEMA = [
     type: "grid",
     name: "",
     schema: [
+      { name: "actions_entity", selector: { entity: { domain: "sensor" } } },
+      { name: "agy_entity", selector: { entity: { domain: "sensor" } } },
+    ],
+  },
+  {
+    type: "grid",
+    name: "",
+    schema: [
       { name: "title", selector: { text: {} } },
       { name: "stale_hours", selector: { number: { min: 1, max: 168, mode: "box", unit_of_measurement: "h" } } },
       { name: "blocks", selector: { number: { min: 0, max: 8, mode: "box" } } },
@@ -57,6 +65,8 @@ const SCHEMA = [
 const LABELS: Record<string, string> = {
   entity: "Senzor raport zilnic (homelab-check)",
   title: "Titlu",
+  actions_entity: "Senzor acțiuni (runbook)",
+  agy_entity: "Senzor analiză agy",
   stale_hours: "Raport vechi după",
   theme: "Temă",
   latency: "Latență WAN",
@@ -87,6 +97,8 @@ export class HomelabStatsCardEditor extends LitElement {
     const c = this.config;
     const data = {
       title: DEFAULTS.title,
+      actions_entity: DEFAULTS.actions_entity,
+      agy_entity: DEFAULTS.agy_entity,
       blocks: DEFAULTS.blocks,
       sparklines: DEFAULTS.sparklines,
       stale_hours: DEFAULTS.stale_hours,
@@ -109,6 +121,8 @@ export class HomelabStatsCardEditor extends LitElement {
   private changed(ev: CustomEvent) {
     const v = { ...ev.detail.value } as HomelabCardConfig & Record<string, unknown>;
     if (v.title === DEFAULTS.title) delete v.title;
+    if (v.actions_entity === DEFAULTS.actions_entity || !v.actions_entity) delete v.actions_entity;
+    if (v.agy_entity === DEFAULTS.agy_entity || !v.agy_entity) delete v.agy_entity;
     if (v.stale_hours === DEFAULTS.stale_hours) delete v.stale_hours;
     if (v.theme === "auto") delete v.theme;
     if (v.blocks === DEFAULTS.blocks) delete v.blocks;

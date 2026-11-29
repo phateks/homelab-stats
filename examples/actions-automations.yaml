@@ -17,6 +17,7 @@
         data:
           tag: "homelab_action_{{ trigger.payload_json.id }}"
           group: homelab
+          url: /dashboard-dacia/0?homelab=actions        # tap = popup on the Actions tab
           push:
             interruption-level: time-sensitive
           actions:
@@ -74,3 +75,4 @@
         data:
           tag: homelab_agy
           group: homelab
+          url: /dashboard-dacia/0?homelab=actions

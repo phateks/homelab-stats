@@ -152,6 +152,54 @@ export const shared = css`
   .hist.detailed .hist-day i { height: 14px; }
   .hist-txt { font-size: 12px; color: var(--hc-txt); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .muted { color: var(--hc-sub); font-size: 12px; }
+
+  /* pending actions */
+  .pend {
+    border-radius: 11px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
+    background: color-mix(in srgb, var(--hc-accent) 9%, transparent);
+    border: 1px solid color-mix(in srgb, var(--hc-accent) 38%, transparent);
+  }
+  .pend-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .pend-head ha-icon { --mdc-icon-size: 17px; color: var(--hc-accent); }
+  .pend-title { font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pend-when { margin-left: auto; font-size: 11px; color: var(--hc-sub); white-space: nowrap; }
+  .pend-reason {
+    font-size: 11.5px; color: var(--hc-sub); line-height: 1.35;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .pend.full .pend-reason { -webkit-line-clamp: unset; display: block; }
+  .pend-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; font-weight: 600;
+    padding: 5px 11px; border-radius: 999px; cursor: pointer; color: var(--hc-txt);
+    background: var(--hc-surface-hi); border: 1px solid var(--hc-line);
+  }
+  .btn ha-icon { --mdc-icon-size: 15px; }
+  .btn.ok { color: var(--hc-ok); border-color: color-mix(in srgb, var(--hc-ok) 45%, transparent); background: color-mix(in srgb, var(--hc-ok) 12%, transparent); }
+  .btn:hover { filter: brightness(1.15); }
+
+  /* agy analysis */
+  .agy { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+  .agy-sum { line-height: 1.4; }
+  .agy.err .agy-sum { color: var(--hc-warn); }
+  .agy-finds { display: flex; flex-direction: column; gap: 4px; }
+  .agy-find { display: flex; gap: 7px; align-items: baseline; font-size: 12px; color: var(--hc-sub); line-height: 1.35; }
+  .agy-find b { color: var(--hc-txt); font-weight: 600; }
+  .pill { flex: none; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 5px; }
+  .pill.ok { color: var(--hc-ok); background: color-mix(in srgb, var(--hc-ok) 14%, transparent); }
+  .pill.warn { color: var(--hc-warn); background: color-mix(in srgb, var(--hc-warn) 14%, transparent); }
+  .agy-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--hc-sub); }
+  .agy-meta b { color: var(--hc-txt); font-weight: 600; }
+
+  /* action history */
+  .hrows { display: flex; flex-direction: column; gap: 3px; }
+  .hrow {
+    display: grid; grid-template-columns: 8px 76px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr);
+    gap: 8px; align-items: center; font-size: 12px; padding: 4px 2px; border-bottom: 1px solid var(--hc-line);
+  }
+  .hrow.crit .dot { background: var(--hc-crit); }
+  .hrow-when, .hrow-who, .hrow-res { color: var(--hc-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hrow-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 `;
 
 export const cardStyles = css`
@@ -220,5 +268,7 @@ export const cardStyles = css`
 
 /* problems block inside the card: no frame, the items carry their own colour */
 export const cardExtra = css`
-  .blk.problems { border: none; padding: 0; }
+  .blk.problems, .blk.pending { border: none; padding: 0; }
+  .blk.pending { grid-column: 1 / -1; }
+  .pends { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px; }
 `;

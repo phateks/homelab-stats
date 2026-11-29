@@ -1,10 +1,13 @@
 import { HomeAssistant } from "custom-card-helpers";
 import {
+  ActionLog,
+  AgyResult,
   Check,
   chipLabel,
   DEFAULTS,
   GatewayCfg,
   HomelabCardConfig,
+  PendingAction,
   Report,
   Sev,
   SEV_RANK,
@@ -61,6 +64,12 @@ export interface Model {
   nCrit: number;
   nWarn: number;
   sev: Sev;
+  pending: PendingAction[];
+  history: ActionLog[];
+  allowed: { action: string; policy: string; arg: string; desc: string }[];
+  agy?: AgyResult;
+  /** false when the runbook sensor does not exist (runbook not installed). */
+  hasActions: boolean;
 }
 
 export class ModelBuilder {
@@ -104,6 +113,8 @@ export class ModelBuilder {
   watched(): string[] {
     const ids = [
       this.config.entity || DEFAULTS.entity,
+      this.config.actions_entity || DEFAULTS.actions_entity,
+      this.config.agy_entity || DEFAULTS.agy_entity,
       ...Object.values(this.internet),
       ...Object.values(this.proxmox),
       ...Object.values(this.gateway),
@@ -384,6 +395,10 @@ export class ModelBuilder {
         source: "report",
       });
     }
+    const actSt = this.st(this.config.actions_entity || DEFAULTS.actions_entity);
+    const actAttr = (actSt?.attributes ?? {}) as { pending?: PendingAction[]; history?: ActionLog[]; allowed?: Model["allowed"] };
+    const agySt = this.st(this.config.agy_entity || DEFAULTS.agy_entity);
+    const agy = agySt && agySt.attributes.ts ? ({ ...(agySt.attributes as unknown as AgyResult), status: agySt.state } as AgyResult) : undefined;
     const nCrit = problems.filter((p) => p.status === "crit").length;
     const nWarn = problems.filter((p) => p.status === "warn").length;
     return {
@@ -397,6 +412,11 @@ export class ModelBuilder {
       nCrit,
       nWarn,
       sev: nCrit ? "crit" : nWarn ? "warn" : "ok",
+      pending: Array.isArray(actAttr.pending) ? actAttr.pending : [],
+      history: Array.isArray(actAttr.history) ? actAttr.history : [],
+      allowed: Array.isArray(actAttr.allowed) ? actAttr.allowed : [],
+      agy,
+      hasActions: !!actSt,
     };
   }
 }
@@ -434,4 +454,36 @@ export function stateLabel(s: string): string {
 
 export function fmt(n: number | undefined, digits = 0): string {
   return n === undefined ? "—" : n.toFixed(digits);
+}
+
+/** Send Approve / Ignore for a pending runbook action (handled on the Proxmox host). */
+export async function decideAction(hass: HomeAssistant, id: string, decision: "approve" | "ignore"): Promise<void> {
+  await hass.callService("mqtt", "publish", {
+    topic: "homelab/actions/cmd",
+    payload: JSON.stringify({ id, decision }),
+  });
+}
+
+const ACTION_RO: Record<string, string> = {
+  start_guest: "Pornește guest",
+  restart_guest: "Repornește guest",
+  restart_z2m: "Repornește Zigbee2MQTT",
+  restart_mqtt: "Repornește MQTT",
+  test: "Test",
+  none: "Nicio acțiune",
+};
+export function actionLabel(a: string): string {
+  return ACTION_RO[a] ?? a;
+}
+
+/** "azi 08:02" / "ieri 21:40" / "27.11 08:00". */
+export function shortWhen(ts?: string): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return ts;
+  const now = new Date();
+  const hm = d.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" });
+  const day0 = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day0(now) - day0(d)) / 86400000);
+  return diff === 0 ? `azi ${hm}` : diff === 1 ? `ieri ${hm}` : `${d.toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit" })} ${hm}`;
 }
