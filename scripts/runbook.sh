@@ -76,9 +76,6 @@ validate(){ # action arg
     pct config "$arg" >/dev/null 2>&1 || die "rollback_ct: $arg nu e container"
     [[ -n $(last_preupdate "$arg") ]] || die "rollback_ct: containerul $arg nu are snapshot pre-update"
   fi
-  if [[ $a == update_ct || $a == update_host ]] && systemctl list-units --no-legend 'homelab-update-*' | grep -q running; then
-    die "un update ruleaza deja; asteapta sa se termine"
-  fi
   return 0
 }
 
@@ -212,6 +209,12 @@ cmd_bg(){ # update <id|host> reason by appr  (rulat de systemd-run)
   local kind=$1 id=$2 reason=$3 by=$4 appr=$5
   local logf="/var/log/homelab-check/updates/${id}-$(date +%Y%m%d-%H%M).log" rc summary
   mkdir -p "$(dirname "$logf")"
+  # coada: update-urile aprobate ruleaza pe rand, unul dupa altul
+  exec 8>/run/homelab-update.lock
+  if ! flock -n 8; then
+    echo "{\"ts\":\"$(now)\",\"action\":\"$([[ $id == host ]] && echo update_host || echo update_ct)\",\"target\":\"$id\",\"ok\":true,\"result\":\"in coada; porneste dupa update-ul in curs\"}" | mqtt_pub homelab/actions/result 0 || true
+    flock 8
+  fi
   "$DIR/updates.sh" do "$id" > "$logf" 2>&1; rc=$?
   summary=$(grep -E '^== .*->|eroare|ATENTIE|rollback_ct' "$logf" | sed 's/^== //' | tail -n 3 | tr '\n' ' ')
   local a=update_ct; [[ $id == host ]] && a=update_host
@@ -237,7 +240,11 @@ cmd_listen(){
     if [[ $topic == homelab/actions/request ]]; then
       act=$(jq -r '.action // empty' <<<"$line" 2>/dev/null); arg=$(jq -r '.arg // empty' <<<"$line" 2>/dev/null)
       [[ $act =~ ^[a-z_]{1,20}$ && $arg =~ ^[a-z0-9]{0,6}$ ]] || continue
-      "$0" run "$act" ${arg:+"$arg"} --reason "cerut din card" --by card || true
+      if ! err=$("$0" run "$act" ${arg:+"$arg"} --reason "cerut din card" --by card 2>&1 >/dev/null); then
+        # cererea a fost refuzata: anunta pe telefon, nu tacea
+        jq -nc --arg ts "$(now)" --arg a "$act" --arg arg "$arg" --arg e "$(tail -n1 <<<"$err" | sed 's/^eroare: //')" \
+          '{ts:$ts,action:$a,arg:$arg,target:$arg,by:"card",ok:false,result:("cerere refuzata: "+$e)}' | mqtt_pub homelab/actions/result 0 || true
+      fi
       continue
     fi
     id=$(jq -r '.id // empty' <<<"$line" 2>/dev/null); dec=$(jq -r '.decision // empty' <<<"$line" 2>/dev/null)
