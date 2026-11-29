@@ -69,10 +69,11 @@ f=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ' | se
 st=ok; [[ -n $f ]] && st=warn; add systemd "Servicii systemd host" "$st" "$(wc -w <<<"$f") cazute" "$f"
 
 # --- Ultimul backup vzdump
-vz=$(pvesh get /cluster/tasks --output-format json 2>/dev/null | jq -c '[.[]|select(.type=="vzdump")]|max_by(.starttime)')
+# istoricul complet al nodului (lista /cluster/tasks tine doar ultimele ~25 de task-uri)
+vz=$(pvesh get "/nodes/$(hostname)/tasks" --typefilter vzdump --limit 1 --output-format json 2>/dev/null | jq -c '.[0] // empty')
 if [[ -n $vz && $vz != null ]]; then
   age=$(( ( $(date +%s) - $(jq -r .starttime <<<"$vz") ) / 86400 )); vst=$(jq -r .status <<<"$vz")
-  st=ok; (( age > 8 )) && st=warn; [[ $vst != OK ]] && st=crit
+  st=ok; (( age > 8 )) && st=warn; [[ $vst == WARNINGS* ]] && st=warn; [[ $vst != OK && $vst != WARNINGS* ]] && st=crit
   case $age in 0) when=azi;; 1) when=ieri;; *) when="acum ${age} zile";; esac
   add vzdump "Ultimul backup" "$st" "$when" "status $vst"
 else add vzdump "Ultimul backup" warn "niciunul"; fi
