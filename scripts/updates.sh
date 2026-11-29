@@ -30,6 +30,9 @@ COMPONENTS='host|Proxmox VE|host|-|dpkg:pve-manager|apt:pve-manager
 112|agy|agy|-|agy|-
 111|Frigate|notify|-|frigate|gh:blakeblackshear/frigate'
 
+# Containere cu foldere montate din host: Proxmox nu le poate face snapshot -> update direct, fara rollback.
+NO_SNAPSHOT="107 108"
+
 field(){ awk -F'|' -v id="$1" -v n="$2" '$1==id{print $n}' <<<"$COMPONENTS"; }
 in_guest(){ # id cmd...
   local id=$1; shift
@@ -139,7 +142,11 @@ cmd_do(){
   local before after rc=0
   before=$(installed_version "$id" "$vspec" | head -n1)
   echo "== $name ($id): incep update, versiune $before"
-  [[ $id != host ]] && { snapshot_ct "$id" || return 1; }
+  if [[ " $NO_SNAPSHOT " == *" $id "* ]]; then
+    echo "fara snapshot pentru $id (folder montat din host; update fara plasa de siguranta, ales de tine)"
+  elif [[ $id != host ]]; then
+    snapshot_ct "$id" || return 1
+  fi
   case $method in
     host) apt_upgrade host || rc=$? ;;
     cs)   pct exec "$id" -- env TERM=dumb DEBIAN_FRONTEND=noninteractive PHS_SILENT=1 bash -c update </dev/null 2>&1 \
