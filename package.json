@@ -1,0 +1,28 @@
+{
+  "name": "homelab-stats-card",
+  "version": "1.0.0",
+  "description": "Compact Home Assistant card for homelab health: Proxmox guests, host, storage, network and services, from a daily health-check report.",
+  "type": "module",
+  "main": "homelab-stats-card.js",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c --watch"
+  },
+  "keywords": ["home-assistant", "lovelace", "custom-card", "homelab", "proxmox", "unifi"],
+  "author": "Vlad",
+  "license": "MIT",
+  "dependencies": {
+    "custom-card-helpers": "^1.9.0",
+    "lit": "^3.1.0"
+  },
+  "devDependencies": {
+    "@rollup/plugin-commonjs": "^25.0.7",
+    "@rollup/plugin-json": "^6.1.0",
+    "@rollup/plugin-node-resolve": "^15.2.3",
+    "@rollup/plugin-terser": "^0.4.4",
+    "@rollup/plugin-typescript": "^11.1.6",
+    "rollup": "^4.9.6",
+    "tslib": "^2.6.2",
+    "typescript": "^5.3.3"
+  }
+}

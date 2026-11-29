@@ -1,0 +1,9 @@
+# Changelog
+
+## [1.0.0] - 2026-11-29
+### Added
+- Live tiles (Internet, Proxmox, UniFi gateway, remote site) with 24h sparklines.
+- Adaptive block layout based on the card's size; incident mode with root-cause grouping.
+- Details popup with Live, Problems & report and History tabs.
+- Auto-discovery of Proxmox VE guests and UniFi devices.
+- Daily health-check script for the Proxmox host with MQTT discovery, root causes and 7-day history.

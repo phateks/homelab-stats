@@ -1,0 +1,8 @@
+[Unit]
+Description=Homelab daily health check (fara AI)
+After=network-online.target pve-guests.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/homelab-check/check.sh
+TimeoutStartSec=300

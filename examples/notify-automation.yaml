@@ -1,0 +1,41 @@
+# Notificare pe telefon când verificarea zilnică găsește probleme; o șterge când revine ok.
+# Înlocuiește notify.mobile_app_vlads_iphone cu serviciul telefonului tău.
+- id: homelab_check_notify
+  alias: Homelab - notificare probleme
+  mode: queued
+  triggers:
+    - trigger: state
+      entity_id: sensor.homelab_check_homelab_status
+      attribute: ts
+  actions:
+    - choose:
+        - conditions:
+            - condition: state
+              entity_id: sensor.homelab_check_homelab_status
+              state: [warn, crit]
+          sequence:
+            - action: notify.mobile_app_vlads_iphone
+              data:
+                title: >-
+                  Homelab: {{ 'EROARE' if is_state('sensor.homelab_check_homelab_status','crit') else 'atentionare' }}
+                  ({{ state_attr('sensor.homelab_check_homelab_status','n_crit') }} critice, {{ state_attr('sensor.homelab_check_homelab_status','n_warn') }} warning)
+                message: >-
+                  {% set p = state_attr('sensor.homelab_check_homelab_status','problems') or [] %}
+                  {%- for x in p[:6] %}• {{ x.title }}: {{ x.value }}{{ ' (' ~ x.detail ~ ')' if x.detail and x.detail|length < 60 else '' }}{{ ' → ' ~ (x.effects|length) ~ ' efecte' if x.effects else '' }}
+                  {% endfor %}{{ '+' ~ (p|length - 6) ~ ' altele' if p|length > 6 else '' }}
+                data:
+                  tag: homelab_check
+                  group: homelab
+                  push:
+                    interruption-level: >-
+                      {{ 'time-sensitive' if is_state('sensor.homelab_check_homelab_status','crit') else 'active' }}
+        - conditions:
+            - condition: state
+              entity_id: sensor.homelab_check_homelab_status
+              state: ok
+          sequence:
+            - action: notify.mobile_app_vlads_iphone
+              data:
+                message: clear_notification
+                data:
+                  tag: homelab_check

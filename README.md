@@ -1,0 +1,97 @@
+# Homelab Stats Card
+
+A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways and guests **live**, plus a **daily health-check report** from the Proxmox host. Tap the card for a details popup.
+
+| Phone | Laptop (tall cell) |
+|---|---|
+| ![phone](docs/images/phone.png) | ![laptop](docs/images/laptop.png) |
+
+| Incident mode | Details popup |
+|---|---|
+| ![incident](docs/images/incident.png) | ![dialog](docs/images/dialog.png) |
+
+## What it shows
+
+**Always:** title, status badge and four live tiles — Internet (WAN latency), Proxmox (CPU, RAM bar), main UniFi gateway (temperature, CPU, clients) and a remote UniFi site (online/offline). Optional 24h sparklines in the tiles.
+
+**When there is room**, blocks are added in priority order while they fit:
+
+1. Problems (live + daily report), grouped by root cause
+2. Proxmox guests (top CPU)
+3. UniFi devices and networks (clients)
+4. Daily report summary (services, storage, host, backup)
+5. Fullest storages
+6. Last 7 reports
+7. Frigate cameras
+
+The card measures itself: give it more rows/columns in a **Sections** dashboard and it shows more. Wide cards place blocks side by side (2 columns from 820px, 3 from 1100px). In a masonry dashboard it shows `blocks` extra blocks.
+
+**Incident mode:** problems come first, worst first. A cause and its effects are one entry (e.g. *VM 111 stopped ↳ Frigate down, cameras 0 fps*; *Dobro offline ↳ U6 offline*). If they do not fit: compact rows, then *“+N problems (k critical)”* which opens the popup.
+
+**Popup** (bottom sheet on phones, centred dialog elsewhere): *Live* (all guests with CPU/RAM, all UniFi devices), *Problems & report* (everything from the 08:00 check), *History* (last 7 days).
+
+Every problem and section is tagged **LIVE** (from HA entities, now) or **08:00** (from the daily report).
+
+## Data sources
+
+| Source | What |
+|---|---|
+| [UniFi Network](https://www.home-assistant.io/integrations/unifi/) | gateway/site state, temperature, CPU, clients, WAN latency |
+| [Proxmox VE](https://github.com/dougiteixeira/proxmoxve) (HACS) | host CPU/RAM, guest status, CPU and RAM |
+| `scripts/check.sh` on the Proxmox host | daily report: guests (onboot), RAM, swap, OOM, storages, SMART, CPU temp, systemd, vzdump, internet, HA, Zigbee2MQTT, Frigate |
+
+Guests and UniFi devices are discovered automatically from those integrations.
+
+## Daily health check (Proxmox host)
+
+`scripts/check.sh` runs without any AI, writes `/var/log/homelab-check/YYYY-MM-DD.json` (30 days) and publishes the report over MQTT (retained) with discovery, so HA creates `sensor.homelab_check_homelab_status` (state `ok` / `warn` / `crit`, report in attributes).
+
+```bash
+mkdir -p /opt/homelab-check
+cp scripts/check.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/check.sh
+# MQTT user for the script (password typed by you, stored root-only)
+pct exec 104 -- mosquitto_passwd /etc/mosquitto/passwd homelab && pct exec 104 -- systemctl reload mosquitto
+read -rs -p "MQTT password: " P && printf '%s' "$P" > /opt/homelab-check/mqtt.pass && chmod 600 /opt/homelab-check/mqtt.pass && unset P
+cp scripts/homelab-check.{service,timer} /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now homelab-check.timer
+/opt/homelab-check/check.sh   # first run
+```
+
+Edit the variables at the top of the script (HA and Frigate URLs, MQTT container id) and the `deps()` map in the assembly section (which check depends on which guest) for your setup.
+
+Phone notification example: [`examples/notify-automation.yaml`](examples/notify-automation.yaml).
+
+## Installation
+
+**HACS:** Frontend → ⋮ → Custom repositories → `https://github.com/phateks/homelab-stats` (Dashboard) → install *Homelab Stats Card*.
+
+**Manual:** copy `homelab-stats-card.js` to `/config/www/` and add the resource `/local/homelab-stats-card.js` (JavaScript Module).
+
+## Configuration
+
+```yaml
+type: custom:homelab-stats-card
+entity: sensor.homelab_check_homelab_status
+# title: Homelab
+# sparklines: true
+# blocks: 3            # extra blocks in masonry dashboards
+# stale_hours: 26      # report older than this = "stale"
+# theme: auto          # auto | dark | light
+# internet: { latency: sensor.ucg_phat_cloudflare_wan_latency, status: sensor.ucg_phat_state }
+# proxmox:  { cpu: sensor.proxmox_cpu_usage, memory: sensor.proxmox_memory_usage_percentage, status: binary_sensor.proxmox_status }
+# gateway:  { name: UCG Ultra, temp: ..., cpu: ..., clients: ..., status: ... }
+# remote:   { name: Dobro, temp: ..., cpu: ..., clients: ..., status: ... }
+# guests: auto         # or a list of Proxmox VE *_status binary_sensors
+# unifi: auto          # or a list of UniFi *_clients sensors
+```
+
+Everything is also available in the visual editor.
+
+## Build
+
+```bash
+npm install
+npm run build   # -> homelab-stats-card.js
+```
+
+Releases: dispatch the `Claude Release` workflow with a version (`v1.2.3`); it bumps the version, builds, tags and publishes the GitHub release.

@@ -1,0 +1,392 @@
+import { LitElement, html, nothing, TemplateResult, PropertyValues, css } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { HomeAssistant } from "custom-card-helpers";
+import { CARD_VERSION, Check, DEFAULTS, HomelabCardConfig, REPORT_GROUPS } from "./types";
+import { Model, ModelBuilder } from "./model";
+import { tokens, shared, cardStyles, cardExtra } from "./styles";
+import {
+  blockHead,
+  checkChip,
+  chipTpl,
+  guestChip,
+  historyTpl,
+  netChip,
+  problemTpl,
+  reportSummaryChips,
+  storageBars,
+  streak,
+  tileTpl,
+} from "./render";
+import "./dialog";
+import type { HomelabStatsDialog, DialogTab } from "./dialog";
+
+/* eslint-disable no-console */
+console.info(
+  `%c HOMELAB-STATS-CARD %c v${CARD_VERSION} `,
+  "color:#16243a;background:#4ecdc4;font-weight:700;border-radius:4px 0 0 4px;padding:2px 6px;",
+  "color:#4ecdc4;background:#16243a;font-weight:700;border-radius:0 4px 4px 0;padding:2px 6px;"
+);
+
+declare global {
+  interface Window {
+    customCards?: Array<Record<string, unknown>>;
+  }
+}
+
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: "homelab-stats-card",
+  name: "Homelab Stats Card",
+  description: "Compact homelab card: internet, Proxmox, UniFi gateways live, daily health-check report, details popup.",
+  preview: true,
+  documentationURL: "https://github.com/phateks/homelab-stats",
+});
+
+const SPARK_REFRESH_MS = 10 * 60 * 1000;
+const SPARK_POINTS = 48;
+/** Problems shown in the card when it has no fixed height (masonry). */
+const MASONRY_MAX_PROBLEMS = 6;
+
+@customElement("homelab-stats-card")
+export class HomelabStatsCard extends LitElement {
+  @property({ attribute: false }) public hass!: HomeAssistant;
+  @state() private config!: HomelabCardConfig;
+  @state() private sparks: Record<string, number[]> = {};
+
+  private model?: Model;
+  private dialog?: HomelabStatsDialog;
+  private ro?: ResizeObserver;
+  private raf = 0;
+  private sparkTimer?: number;
+  private sparkFetchedAt = 0;
+
+  public static styles = [
+    tokens,
+    shared,
+    cardStyles,
+    cardExtra,
+    css`
+      .problems.compact-probs .prob-detail,
+      .problems.compact-probs .prob-effects { display: none; }
+      .problems.compact-probs .prob { padding: 5px 9px; }
+      .problems.compact-probs .prob > ha-icon { grid-row: auto; margin: 0; --mdc-icon-size: 15px; }
+      :host([nospark]) .spark { display: none; }
+    `,
+  ];
+
+  public static async getConfigElement() {
+    await import("./editor");
+    return document.createElement("homelab-stats-card-editor");
+  }
+
+  public static getStubConfig(): HomelabCardConfig {
+    return { type: "custom:homelab-stats-card", entity: DEFAULTS.entity };
+  }
+
+  public setConfig(config: HomelabCardConfig): void {
+    if (!config) throw new Error("Invalid configuration");
+    this.config = { ...config };
+  }
+
+  public getCardSize(): number {
+    return 4;
+  }
+
+  /** Sections grid: 12 columns wide by default; give it more rows and it fills them. */
+  public getGridOptions() {
+    return { columns: 12, rows: 4, min_columns: 6, min_rows: 3 };
+  }
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this.ro = new ResizeObserver(() => this.scheduleLayout());
+    this.ro.observe(this);
+    this.sparkTimer = window.setInterval(() => this.fetchSparks(true), SPARK_REFRESH_MS);
+  }
+
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    this.ro?.disconnect();
+    if (this.sparkTimer) clearInterval(this.sparkTimer);
+    cancelAnimationFrame(this.raf);
+  }
+
+  protected shouldUpdate(changed: PropertyValues): boolean {
+    if (changed.has("config") || changed.has("sparks")) return true;
+    const old = changed.get("hass") as HomeAssistant | undefined;
+    if (!old || !this.config) return true;
+    if (old.themes !== this.hass.themes) return true;
+    const watched = new ModelBuilder(this.hass, this.config).watched();
+    return watched.some((id) => old.states[id] !== this.hass.states[id]);
+  }
+
+  protected willUpdate(): void {
+    if (this.hass && this.config) this.model = new ModelBuilder(this.hass, this.config).build();
+  }
+
+  protected updated(): void {
+    const theme = this.config?.theme ?? "auto";
+    const dark =
+      theme === "auto"
+        ? (this.hass?.themes as { darkMode?: boolean } | undefined)?.darkMode !== false
+        : theme === "dark";
+    this.toggleAttribute("light", !dark);
+    if (this.dialog && this.model) {
+      this.dialog.hass = this.hass;
+      this.dialog.model = this.model;
+      this.dialog.light = !dark;
+    }
+    this.fetchSparks(false);
+    this.scheduleLayout();
+  }
+
+  // ---------- sparklines (24h history from the recorder) ----------
+  private sparkIds(): string[] {
+    if (this.config.sparklines === false || !this.model) return [];
+    return this.model.tiles.map((t) => t.spark).filter((x): x is string => !!x && !!this.hass.states[x]);
+  }
+
+  private async fetchSparks(force: boolean) {
+    const ids = this.sparkIds();
+    if (!ids.length || !this.hass?.callWS) return;
+    if (!force && Date.now() - this.sparkFetchedAt < SPARK_REFRESH_MS) return;
+    this.sparkFetchedAt = Date.now();
+    try {
+      const start = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+      const res = await this.hass.callWS<Record<string, Array<{ s: string; lu: number }>>>({
+        type: "history/history_during_period",
+        start_time: start,
+        entity_ids: ids,
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      const out: Record<string, number[]> = {};
+      for (const id of ids) {
+        const vals = (res[id] ?? []).map((p) => parseFloat(p.s)).filter((v) => !isNaN(v));
+        out[id] = downsample(vals, SPARK_POINTS);
+      }
+      this.sparks = out;
+    } catch (e) {
+      console.debug("homelab-stats-card: history fetch failed", e);
+    }
+  }
+
+  // ---------- adaptive layout ----------
+  private scheduleLayout() {
+    cancelAnimationFrame(this.raf);
+    this.raf = requestAnimationFrame(() => this.layoutPass());
+  }
+
+  /**
+   * Decide what fits. In a Sections grid cell the card has a fixed height: blocks are
+   * added in priority order while they fit (problems first, then guests, UniFi, ...).
+   * In masonry the card has no fixed height and shows a fixed number of blocks.
+   */
+  private layoutPass() {
+    const root = this.renderRoot as ShadowRoot;
+    const card = root.querySelector("ha-card") as HTMLElement | null;
+    const fill = root.querySelector(".fill") as HTMLElement | null;
+    if (!card || !fill) return;
+    const blocks = [...fill.children] as HTMLElement[];
+    const probBlock = fill.querySelector(".blk.problems") as HTMLElement | null;
+    const probItems = [...fill.querySelectorAll(".probs > .prob")] as HTMLElement[];
+    const moreRow = fill.querySelector(".probs > .prob-more") as HTMLElement | null;
+
+    // reset
+    blocks.forEach((b) => (b.hidden = false));
+    probItems.forEach((p) => (p.hidden = false));
+    probBlock?.classList.remove("compact-probs");
+    this.removeAttribute("nospark");
+
+    // Is the height imposed from outside? Hide the blocks, let the card take its
+    // natural height and see whether the host still keeps a bigger one.
+    fill.style.display = "none";
+    card.style.flex = "none";
+    const naturalH = card.getBoundingClientRect().height;
+    const hostH = this.getBoundingClientRect().height;
+    card.style.flex = "";
+    fill.style.display = "";
+    const sized = hostH > naturalH + 24;
+    this.toggleAttribute("sized", sized);
+
+    if (sized) {
+      // Tiles alone do not fit: drop the sparklines first.
+      if (naturalH > hostH + 1) this.setAttribute("nospark", "");
+      const over = () => fill.scrollHeight > fill.clientHeight + 1;
+      for (let i = blocks.length - 1; i >= 0 && over(); i--) {
+        if (blocks[i] !== probBlock) blocks[i].hidden = true;
+      }
+      if (over() && probBlock) probBlock.classList.add("compact-probs");
+      let visible = probItems.length;
+      while (over() && visible > 0) {
+        probItems[--visible].hidden = true;
+        this.setMoreRow(moreRow, probItems.slice(visible));
+      }
+      if (over() && probBlock && visible === 0) probBlock.hidden = true;
+      this.setMoreRow(moreRow, probItems.slice(visible));
+    } else {
+      const want = Math.max(0, this.config.blocks ?? DEFAULTS.blocks);
+      let shown = 0;
+      for (const b of blocks) {
+        if (b === probBlock) continue;
+        b.hidden = shown >= (probBlock ? Math.max(0, want - 1) : want);
+        if (!b.hidden) shown++;
+      }
+      probItems.forEach((p, i) => (p.hidden = i >= MASONRY_MAX_PROBLEMS));
+      this.setMoreRow(moreRow, probItems.slice(MASONRY_MAX_PROBLEMS));
+    }
+
+    const hiddenBlocks = blocks.filter((b) => b.hidden).length;
+    const hiddenProbs = probItems.filter((p) => p.hidden).length;
+    const moreN = root.querySelector(".more-n");
+    if (moreN) moreN.textContent = hiddenBlocks + hiddenProbs ? `+${hiddenBlocks + hiddenProbs} în detalii` : "detalii";
+  }
+
+  private setMoreRow(row: HTMLElement | null, hidden: HTMLElement[]) {
+    if (!row) return;
+    row.hidden = hidden.length === 0;
+    const crit = hidden.filter((p) => p.classList.contains("crit")).length;
+    const txt = row.querySelector(".pm-txt");
+    if (txt)
+      txt.innerHTML = `+${hidden.length} ${hidden.length === 1 ? "problemă" : "probleme"}${
+        crit ? ` <b>(${crit} ${crit === 1 ? "critică" : "critice"})</b>` : ""
+      }`;
+  }
+
+  // ---------- dialog ----------
+  private openDialog(tab: DialogTab, ev?: Event) {
+    ev?.stopPropagation();
+    if (!this.model) return;
+    if (!this.dialog) {
+      const d = document.createElement("homelab-stats-dialog") as HomelabStatsDialog;
+      d.addEventListener("closed", () => {
+        d.remove();
+        this.dialog = undefined;
+      });
+      this.dialog = d;
+      document.body.appendChild(d);
+    }
+    this.dialog.hass = this.hass;
+    this.dialog.model = this.model;
+    this.dialog.tab = tab;
+    this.dialog.light = this.hasAttribute("light");
+  }
+
+  // ---------- render ----------
+  protected render(): TemplateResult | typeof nothing {
+    const m = this.model;
+    if (!this.config || !this.hass || !m) return nothing;
+    const r = m.report;
+    return html`
+      <ha-card class="sev-${m.sev}" @click=${() => this.openDialog("live")}>
+        <div class="header">
+          <div class="title-icon"><ha-icon icon="mdi:server-network"></ha-icon></div>
+          <div class="title-col">
+            <span class="title-text">${m.title}</span>
+            <span class="title-sub ${!r || m.reportWhen.stale ? "stale" : ""}"
+              >${r ? `verificare zilnică ${m.reportWhen.text}` : "fără raport zilnic"}</span
+            >
+          </div>
+          ${this.renderBadge(m)}
+        </div>
+        <div class="tiles">${m.tiles.map((t) => tileTpl(t, t.spark ? this.sparks[t.spark] : undefined))}</div>
+        <div class="fill">${this.renderBlocks(m)}</div>
+        <div class="footer">
+          <span>${m.guests.length ? `${m.guests.filter((g) => g.on).length}/${m.guests.length} guest-uri pornite` : ""}</span>
+          <span class="more"><span class="more-n">detalii</span><ha-icon icon="mdi:chevron-right"></ha-icon></span>
+        </div>
+      </ha-card>
+    `;
+  }
+
+  private renderBadge(m: Model): TemplateResult {
+    const parts: string[] = [];
+    if (m.nCrit) parts.push(`${m.nCrit} ${m.nCrit === 1 ? "eroare" : "erori"}`);
+    if (m.nWarn) parts.push(`${m.nWarn} ${m.nWarn === 1 ? "atenționare" : "atenționări"}`);
+    if (!parts.length) parts.push("Totul ok");
+    const icon = m.nCrit ? "mdi:alert-octagon" : m.nWarn ? "mdi:alert" : "mdi:check-circle";
+    return html`<button class="badge" @click=${(e: Event) => this.openDialog(m.problems.length ? "problems" : "live", e)}>
+      <ha-icon icon=${icon}></ha-icon>${parts.join(" · ")}
+    </button>`;
+  }
+
+  /** Blocks in priority order; layoutPass() hides what does not fit. */
+  private renderBlocks(m: Model): TemplateResult[] {
+    const out: TemplateResult[] = [];
+    const r = m.report;
+    if (m.problems.length) out.push(this.problemsBlock(m.problems));
+    if (m.guests.length) {
+      const top = m.guests.slice(0, 5);
+      const on = m.guests.filter((g) => g.on).length;
+      out.push(html`<div class="blk" data-k="guests">
+        ${blockHead("mdi:server", "Guest-uri Proxmox", "live", `${on}/${m.guests.length} pornite`, on === m.guests.length ? "ok" : "warn")}
+        <div class="chips">${top.map((g) => guestChip(g))}${m.guests.length > top.length
+          ? chipTpl(`+${m.guests.length - top.length}`, "", "")
+          : nothing}</div>
+      </div>`);
+    }
+    if (m.unifi.length) {
+      out.push(html`<div class="blk" data-k="unifi">
+        ${blockHead("mdi:access-point-network", "Rețea UniFi", "live", "clienți")}
+        <div class="chips">${m.unifi
+          .filter((d) => d.id !== this.config.gateway?.clients && d.id !== this.config.remote?.clients && !isTileGateway(d.id))
+          .slice(0, 6)
+          .map((d) => netChip(d))}</div>
+      </div>`);
+    }
+    if (r) {
+      out.push(html`<div class="blk" data-k="report">
+        ${blockHead("mdi:clipboard-check-outline", "Verificare zilnică", "08:00", m.reportWhen.text)}
+        <div class="chips">${reportSummaryChips(r.checks)}${this.backupChip(r.checks)}</div>
+      </div>`);
+      if (r.checks.some((c) => c.id.startsWith("store_"))) {
+        out.push(html`<div class="blk" data-k="storage">${blockHead("mdi:harddisk", "Stocare", "08:00")}${storageBars(r.checks)}</div>`);
+      }
+      if (r.history.length) {
+        out.push(html`<div class="blk" data-k="history">
+          ${blockHead("mdi:calendar-check-outline", "Ultimele rapoarte", "", streak(r.history))}${historyTpl(r.history)}
+        </div>`);
+      }
+      const cams = r.checks.filter((c) => c.id.startsWith("cam_") || c.id.startsWith("det_"));
+      if (cams.length) {
+        const svc = REPORT_GROUPS[0];
+        out.push(html`<div class="blk" data-k="cams">
+          ${blockHead("mdi:cctv", "Camere Frigate", "08:00")}
+          <div class="chips">${cams.filter((c) => svc.match(c)).map((c) => checkChip(c))}</div>
+        </div>`);
+      }
+    }
+    return out;
+  }
+
+  private backupChip(checks: Check[]) {
+    const b = checks.find((c) => c.id === "vzdump");
+    return b ? chipTpl("Backup", b.value, b.status) : nothing;
+  }
+
+  private problemsBlock(problems: Check[]): TemplateResult {
+    return html`<div class="blk problems" data-k="problems" @click=${(e: Event) => this.openDialog("problems", e)}>
+      <div class="probs">
+        ${problems.map((p) => problemTpl(p))}
+        <div class="prob-more" hidden><span class="pm-txt"></span><span>vezi toate ›</span></div>
+      </div>
+    </div>`;
+  }
+}
+
+/** The two gateways already have their own tiles. */
+function isTileGateway(id: string): boolean {
+  return id === DEFAULTS.gateway.clients || id === DEFAULTS.remote.clients;
+}
+
+function downsample(vals: number[], n: number): number[] {
+  if (vals.length <= n) return vals;
+  const out: number[] = [];
+  const step = vals.length / n;
+  for (let i = 0; i < n; i++) {
+    const chunk = vals.slice(Math.floor(i * step), Math.floor((i + 1) * step));
+    out.push(chunk.reduce((a, b) => a + b, 0) / chunk.length);
+  }
+  return out;
+}

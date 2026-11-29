@@ -1,0 +1,200 @@
+import { LitElement, html, nothing, css, TemplateResult } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import { HomeAssistant } from "custom-card-helpers";
+import { REPORT_GROUPS } from "./types";
+import { Model } from "./model";
+import { tokens, shared } from "./styles";
+import { blockHead, checkChip, groupChecks, guestChip, historyTpl, netChip, problemTpl, streak, tileTpl } from "./render";
+import { worst } from "./types";
+
+export type DialogTab = "live" | "problems" | "history";
+
+/**
+ * Details popup, appended to document.body by the card (so it is not clipped by the
+ * dashboard grid). Bottom sheet on phones, centred dialog on tablet/laptop.
+ */
+@customElement("homelab-stats-dialog")
+export class HomelabStatsDialog extends LitElement {
+  @property({ attribute: false }) public hass!: HomeAssistant;
+  @property({ attribute: false }) public model!: Model;
+  @property({ reflect: true, type: Boolean }) public light = false;
+  @state() public tab: DialogTab = "live";
+
+  static styles = [
+    tokens,
+    shared,
+    css`
+      :host {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: var(--paper-font-body1_-_font-family, var(--ha-font-family-body, Roboto, sans-serif));
+        font-variant-numeric: tabular-nums;
+        color: var(--hc-txt);
+      }
+      .backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.55); animation: fade 0.15s ease-out; }
+      .dlg {
+        position: relative;
+        width: min(920px, 94vw);
+        max-height: 88vh;
+        display: flex;
+        flex-direction: column;
+        background: var(--ha-card-background, var(--card-background-color, #16202c));
+        border: 1px solid var(--hc-border);
+        border-radius: var(--hc-radius);
+        box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+        overflow: hidden;
+        container-type: inline-size;
+        container-name: hs-dialog;
+        animation: pop 0.16s ease-out;
+      }
+      @media (max-width: 640px) {
+        :host { align-items: flex-end; }
+        .dlg { width: 100vw; max-height: 92vh; border-radius: var(--hc-radius) var(--hc-radius) 0 0; animation: up 0.2s ease-out; }
+      }
+      @keyframes fade { from { opacity: 0; } }
+      @keyframes pop { from { opacity: 0; transform: scale(0.97); } }
+      @keyframes up { from { transform: translateY(40px); opacity: 0; } }
+      .head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 8px; }
+      .head .t { font-size: 16px; font-weight: 600; color: var(--hc-title); }
+      .head .sub { font-size: 11.5px; color: var(--hc-sub); }
+      .head .grow { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .icon-btn { background: none; border: none; color: var(--hc-sub); cursor: pointer; padding: 6px; border-radius: 10px; display: flex; }
+      .icon-btn:hover { background: var(--hc-surface-hi); color: var(--hc-txt); }
+      .badge { cursor: default; }
+      .tabs { display: flex; gap: 6px; padding: 0 14px 10px; border-bottom: 1px solid var(--hc-line); overflow-x: auto; }
+      .tabs button {
+        font: inherit; font-size: 12.5px; font-weight: 600; color: var(--hc-sub);
+        background: var(--hc-surface); border: 1px solid transparent; border-radius: 999px;
+        padding: 5px 12px; cursor: pointer; white-space: nowrap;
+      }
+      .tabs button.on { color: var(--hc-accent); border-color: color-mix(in srgb, var(--hc-accent) 45%, transparent); background: color-mix(in srgb, var(--hc-accent) 12%, transparent); }
+      .tabs .n { margin-left: 5px; color: var(--hc-crit); }
+      .body { padding: 12px 14px 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+      .cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      @container hs-dialog (min-width: 480px) { .tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+      @container hs-dialog (min-width: 700px) {
+        .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .probs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .span { grid-column: 1 / -1; }
+      }
+      .chips.wide { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+      .empty { color: var(--hc-sub); font-size: 13px; padding: 6px 2px; }
+    `,
+  ];
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    window.addEventListener("keydown", this.onKey);
+  }
+  disconnectedCallback(): void {
+    super.disconnectedCallback();
+    window.removeEventListener("keydown", this.onKey);
+  }
+  private onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") this.close();
+  };
+  private close() {
+    this.dispatchEvent(new CustomEvent("closed"));
+  }
+
+  protected render(): TemplateResult | typeof nothing {
+    const m = this.model;
+    if (!m) return nothing;
+    const parts: string[] = [];
+    if (m.nCrit) parts.push(`${m.nCrit} ${m.nCrit === 1 ? "eroare" : "erori"}`);
+    if (m.nWarn) parts.push(`${m.nWarn} ${m.nWarn === 1 ? "atenționare" : "atenționări"}`);
+    const tabs: [DialogTab, string, number][] = [
+      ["live", "Live", 0],
+      ["problems", "Probleme și raport", m.problems.length],
+      ["history", "Istoric", 0],
+    ];
+    return html`
+      <div class="backdrop" @click=${this.close}></div>
+      <div class="dlg sev-${m.sev}" role="dialog" aria-modal="true" aria-label=${m.title}>
+        <div class="head">
+          <ha-icon icon="mdi:server-network" style="color:var(--st)"></ha-icon>
+          <div class="grow">
+            <span class="t">${m.title}</span>
+            <span class="sub">${m.report ? `verificare zilnică ${m.reportWhen.text}` : "fără raport zilnic"}</span>
+          </div>
+          <span class="badge"><ha-icon icon=${m.nCrit ? "mdi:alert-octagon" : m.nWarn ? "mdi:alert" : "mdi:check-circle"}></ha-icon>${parts.join(" · ") || "Totul ok"}</span>
+          <button class="icon-btn" aria-label="Închide" @click=${this.close}><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+        <div class="tabs" role="tablist">
+          ${tabs.map(
+            ([k, l, n]) => html`<button role="tab" aria-selected=${String(this.tab === k)} class=${this.tab === k ? "on" : ""} @click=${() => (this.tab = k)}>
+              ${l}${n ? html`<span class="n">${n}</span>` : nothing}
+            </button>`
+          )}
+        </div>
+        <div class="body">${this.tab === "live" ? this.live(m) : this.tab === "problems" ? this.problems(m) : this.history(m)}</div>
+      </div>
+    `;
+  }
+
+  private live(m: Model): TemplateResult {
+    const liveProbs = m.problems.filter((p) => p.source === "live");
+    const on = m.guests.filter((g) => g.on).length;
+    return html`
+      <div class="tiles">${m.tiles.map((t) => tileTpl(t))}</div>
+      ${liveProbs.length ? html`<div class="probs">${liveProbs.map((p) => problemTpl(p))}</div>` : nothing}
+      <div class="cols">
+        <div class="span">
+          ${blockHead("mdi:server", "Guest-uri Proxmox", "live", m.guests.length ? `${on}/${m.guests.length} pornite` : "", on === m.guests.length ? "ok" : "warn")}
+          ${m.guests.length
+            ? html`<div class="chips wide">${m.guests.map((g) => guestChip(g, true))}</div>`
+            : html`<div class="empty">Nu găsesc guest-uri din integrarea Proxmox VE.</div>`}
+        </div>
+        <div class="span">
+          ${blockHead("mdi:access-point-network", "Rețea UniFi", "live", m.unifi.length ? `${m.unifi.length} dispozitive și rețele` : "")}
+          ${m.unifi.length
+            ? html`<div class="chips wide">${m.unifi.map((d) => netChip(d, true))}</div>`
+            : html`<div class="empty">Nu găsesc senzori de clienți din integrarea UniFi.</div>`}
+        </div>
+      </div>
+    `;
+  }
+
+  private problems(m: Model): TemplateResult {
+    const r = m.report;
+    return html`
+      ${m.problems.length
+        ? html`<div class="probs">${m.problems.map((p) => problemTpl(p))}</div>`
+        : html`<div class="empty">Nicio problemă acum și nici în raportul de azi.</div>`}
+      ${r
+        ? html`<div class="cols">
+            ${REPORT_GROUPS.map((g) => {
+              const items = groupChecks(g, r.checks);
+              if (!items.length) return nothing;
+              const bad = items.filter((c) => c.status !== "ok").length;
+              return html`<div>
+                ${blockHead(g.icon, g.title, "08:00", bad ? `${bad} ${bad === 1 ? "problemă" : "probleme"}` : `${items.length}/${items.length} ok`, worst(items))}
+                <div class="chips">${items.map((c) => checkChip(c))}</div>
+              </div>`;
+            })}
+          </div>`
+        : nothing}
+    `;
+  }
+
+  private history(m: Model): TemplateResult {
+    const h = m.report?.history ?? [];
+    if (!h.length) return html`<div class="empty">Istoricul apare după primele rapoarte zilnice.</div>`;
+    return html`
+      ${blockHead("mdi:calendar-check-outline", "Ultimele rapoarte zilnice", "08:00", streak(h))}
+      ${historyTpl(h)}
+      ${historyTpl([...h].reverse(), true)}
+      <div class="muted">Rapoartele complete sunt pe Proxmox în /var/log/homelab-check (30 de zile).</div>
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "homelab-stats-dialog": HomelabStatsDialog;
+  }
+}

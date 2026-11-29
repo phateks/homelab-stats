@@ -1,0 +1,135 @@
+export const CARD_VERSION = "1.0.0";
+
+export type Sev = "ok" | "warn" | "crit";
+
+/** One line of the homelab-check report (see scripts/check.sh). */
+export interface Check {
+  id: string;
+  title: string;
+  status: Sev;
+  value: string;
+  detail?: string;
+  /** Root cause id when this problem is a consequence of another one. */
+  parent?: string;
+  /** For root problems: "title: value" of the problems it causes. */
+  effects?: string[];
+  /** Where the problem comes from: computed live in the card, or the daily report. */
+  source?: "live" | "report";
+}
+
+export interface HistoryDay {
+  date: string;
+  overall: Sev;
+  n_crit: number;
+  n_warn: number;
+  titles?: string[];
+}
+
+export interface Report {
+  ts?: string;
+  overall: Sev;
+  problems: Check[];
+  checks: Check[];
+  history: HistoryDay[];
+}
+
+export interface InternetCfg { latency?: string; status?: string }
+export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string }
+export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string }
+
+export interface HomelabCardConfig {
+  type: string;
+  /** Daily report sensor published by homelab-check over MQTT. */
+  entity: string;
+  title?: string;
+  stale_hours?: number;
+  theme?: "auto" | "dark" | "light";
+  internet?: InternetCfg;
+  proxmox?: ProxmoxCfg;
+  gateway?: GatewayCfg;
+  remote?: GatewayCfg;
+  /** Proxmox guest status binary_sensors; default: auto-discover (proxmoxve). */
+  guests?: string[] | "auto";
+  /** UniFi "<x>_clients" sensors; default: auto-discover (unifi). */
+  unifi?: string[] | "auto";
+  /** 24h mini graphs in the tiles. */
+  sparklines?: boolean;
+  /** Extra blocks shown when the dashboard does not give the card a fixed height (masonry). */
+  blocks?: number;
+}
+
+/** Defaults match Vlad's setup (UniFi + Proxmox VE integrations). */
+export const DEFAULTS = {
+  title: "Homelab",
+  entity: "sensor.homelab_check_homelab_status",
+  stale_hours: 26,
+  sparklines: true,
+  blocks: 3,
+  internet: { latency: "sensor.ucg_phat_cloudflare_wan_latency", status: "sensor.ucg_phat_state" },
+  proxmox: {
+    cpu: "sensor.proxmox_cpu_usage",
+    memory: "sensor.proxmox_memory_usage_percentage",
+    status: "binary_sensor.proxmox_status",
+  },
+  gateway: {
+    name: "UCG Ultra",
+    temp: "sensor.ucg_phat_ucg_phat_cpu_temperature",
+    cpu: "sensor.ucg_phat_cpu_utilization",
+    clients: "sensor.ucg_phat_clients",
+    status: "sensor.ucg_phat_state",
+  },
+  remote: {
+    name: "Dobro",
+    temp: "sensor.gateway_lite_gateway_lite_cpu_temperature",
+    cpu: "sensor.gateway_lite_cpu_utilization",
+    clients: "sensor.gateway_lite_clients",
+    status: "sensor.gateway_lite_state",
+  },
+};
+
+export interface Group {
+  key: string;
+  title: string;
+  icon: string;
+  match: (c: Check) => boolean;
+}
+
+const pre = (c: Check, ...p: string[]) => p.some((x) => c.id.startsWith(x));
+const one = (c: Check, ...ids: string[]) => ids.includes(c.id);
+
+/** Report sections (guests are live and rendered separately). */
+export const REPORT_GROUPS: Group[] = [
+  {
+    key: "services",
+    title: "Servicii",
+    icon: "mdi:puzzle-outline",
+    match: (c) => one(c, "ha", "z2m", "frigate") || pre(c, "cam_", "det_"),
+  },
+  {
+    key: "storage",
+    title: "Stocare",
+    icon: "mdi:harddisk",
+    match: (c) => pre(c, "store_", "smart_") || one(c, "rootfs", "frigate_disk"),
+  },
+  {
+    key: "host",
+    title: "Host Proxmox",
+    icon: "mdi:chip",
+    match: (c) => one(c, "mem", "swap", "oom", "systemd", "cpu_temp", "vzdump"),
+  },
+];
+
+export function chipLabel(c: Check): string {
+  const m = c.title.match(/^(?:VM|LXC) \d+ (.+)$/);
+  if (m) return m[1];
+  return c.title
+    .replace(/^Storage /, "")
+    .replace(/^Camera /, "")
+    .replace(/^Detector /, "detector ")
+    .replace(/ host$/, "")
+    .replace(/^Servicii systemd$/, "systemd");
+}
+
+export const SEV_RANK: Record<Sev, number> = { ok: 0, warn: 1, crit: 2 };
+export const worst = (cs: { status: Sev }[]): Sev =>
+  cs.reduce<Sev>((w, c) => (SEV_RANK[c.status] > SEV_RANK[w] ? c.status : w), "ok");
