@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.2] - 2026-11-29
+### Fixed
+- Sections sizing when HA does not pass the cell height to the card.
+- Milli-degree temperatures shown as °C.
+### Added
+- `height`, `width` and `ignore` options.
+
 ## [1.0.1] - 2026-11-29
 ### Fixed
 - Auto-sizing when the Sections cell is smaller than the content (tiles were clipped).

@@ -26,6 +26,8 @@ A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways a
 
 The card measures itself: give it more rows/columns in a **Sections** dashboard and it shows more. Wide cards place blocks side by side (2 columns from 820px, 3 from 1100px). In a masonry dashboard (or with *Fit height to content*) it shows `blocks` extra blocks.
 
+Sizing comes from the Sections rows (`grid_options.rows`, default 6) or from an explicit `height`; with *Fit height to content* the card uses its natural height.
+
 **When the cell is too small**, things are removed in this fixed order until it fits:
 
 1. extra blocks, lowest priority first (problems stay)
@@ -87,6 +89,10 @@ entity: sensor.homelab_check_homelab_status
 # title: Homelab
 # sparklines: true
 # blocks: 3            # extra blocks in masonry dashboards
+# height: 420          # optional fixed height (px or CSS length); overrides Sections rows
+# width: 600           # optional fixed width (px or CSS length), centred, never wider than the column
+# ignore:              # guests / UniFi devices to leave out (entity ids or names)
+#   - sensor.u6_plus_clients
 # stale_hours: 26      # report older than this = "stale"
 # theme: auto          # auto | dark | light
 # internet: { latency: sensor.ucg_phat_cloudflare_wan_latency, status: sensor.ucg_phat_state }

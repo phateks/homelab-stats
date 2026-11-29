@@ -14,6 +14,8 @@ const SCHEMA = [
       { name: "title", selector: { text: {} } },
       { name: "stale_hours", selector: { number: { min: 1, max: 168, mode: "box", unit_of_measurement: "h" } } },
       { name: "blocks", selector: { number: { min: 0, max: 8, mode: "box" } } },
+      { name: "height", selector: { number: { min: 120, max: 2000, step: 10, mode: "box", unit_of_measurement: "px" } } },
+      { name: "width", selector: { number: { min: 200, max: 3000, step: 10, mode: "box", unit_of_measurement: "px" } } },
       { name: "sparklines", selector: { boolean: {} } },
       {
         name: "theme",
@@ -30,6 +32,7 @@ const SCHEMA = [
       },
     ],
   },
+  { name: "ignore", selector: { entity: { multiple: true } } },
   { type: "expandable", name: "internet", title: "Internet", schema: [ent("latency"), ent("status")] },
   {
     type: "expandable",
@@ -64,6 +67,9 @@ const LABELS: Record<string, string> = {
   clients: "Clienți",
   name: "Nume afișat",
   blocks: "Blocuri în plus (masonry)",
+  height: "Înălțime fixă (opțional)",
+  ignore: "Ignoră (guest-uri / dispozitive UniFi)",
+  width: "Lățime fixă (opțional)",
   sparklines: "Grafice 24h în dale",
 };
 
@@ -106,6 +112,9 @@ export class HomelabStatsCardEditor extends LitElement {
     if (v.stale_hours === DEFAULTS.stale_hours) delete v.stale_hours;
     if (v.theme === "auto") delete v.theme;
     if (v.blocks === DEFAULTS.blocks) delete v.blocks;
+    if (v.height === undefined || v.height === null || v.height === "") delete v.height;
+    if (v.width === undefined || v.width === null || v.width === "") delete v.width;
+    if (Array.isArray(v.ignore) && !v.ignore.length) delete v.ignore;
     if (v.sparklines === DEFAULTS.sparklines) delete v.sparklines;
     // Store only the keys that differ from the defaults, so the YAML stays short.
     for (const k of ["internet", "proxmox", "gateway", "remote"] as const) {

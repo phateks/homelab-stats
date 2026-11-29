@@ -83,6 +83,18 @@ export class ModelBuilder {
     return reg ? Object.keys(reg).filter((id) => reg[id].platform === platform) : Object.keys(this.hass.states);
   }
 
+  private ignored(id: string, name?: string): boolean {
+    const list = (this.config.ignore ?? []).map((x) => String(x).toLowerCase().trim());
+    if (!list.length) return false;
+    return list.includes(id.toLowerCase()) || (!!name && list.includes(name.toLowerCase()));
+  }
+
+  /** Temperatures some devices report in milli-degrees (29000 -> 29). */
+  private temp(id?: string): number | undefined {
+    const t = this.num(id);
+    return t !== undefined && Math.abs(t) > 200 ? t / 1000 : t;
+  }
+
   get internet() { return { ...DEFAULTS.internet, ...this.config.internet }; }
   get proxmox() { return { ...DEFAULTS.proxmox, ...this.config.proxmox }; }
   get gateway(): GatewayCfg { return { ...DEFAULTS.gateway, ...this.config.gateway }; }
@@ -128,6 +140,7 @@ export class ModelBuilder {
           mem: this.num(memIdFor(id)),
         };
       })
+      .filter((g) => !this.ignored(g.id, g.name))
       .sort((a, b) => Number(a.on) - Number(b.on) || (b.cpu ?? 0) - (a.cpu ?? 0) || a.name.localeCompare(b.name));
   }
 
@@ -155,6 +168,7 @@ export class ModelBuilder {
           status: stateEnt ? unifiSev(state) : ("ok" as Sev),
         };
       })
+      .filter((d) => !this.ignored(d.id, d.name) && !this.ignored(stateIdFor(d.id)))
       .sort((a, b) => SEV_RANK[b.status] - SEV_RANK[a.status] || (b.clients ?? 0) - (a.clients ?? 0));
   }
 
@@ -268,7 +282,7 @@ export class ModelBuilder {
   private gatewayTile(key: string, g: GatewayCfg, icon: string): Tile {
     const stEnt = this.st(g.status);
     const sev: Sev = stEnt ? unifiSev(stEnt.state) : "ok";
-    const temp = this.num(g.temp);
+    const temp = this.temp(g.temp);
     const cpu = this.num(g.cpu);
     const clients = this.num(g.clients);
     const parts: string[] = [];

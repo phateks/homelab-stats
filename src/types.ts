@@ -56,6 +56,12 @@ export interface HomelabCardConfig {
   sparklines?: boolean;
   /** Extra blocks shown when the dashboard does not give the card a fixed height (masonry). */
   blocks?: number;
+  /** Entity ids (or names) to leave out of guests / UniFi devices, e.g. a removed access point. */
+  ignore?: string[];
+  /** Fixed card height (px number or CSS length). Overrides the Sections rows; content adapts to it. */
+  height?: number | string;
+  /** Fixed card width (px number or CSS length), never wider than the column. */
+  width?: number | string;
 }
 
 /** Defaults match Vlad's setup (UniFi + Proxmox VE integrations). */

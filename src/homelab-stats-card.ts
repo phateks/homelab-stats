@@ -46,6 +46,8 @@ const SPARK_REFRESH_MS = 10 * 60 * 1000;
 const SPARK_POINTS = 48;
 /** Problems shown in the card when it has no fixed height (masonry). */
 const MASONRY_MAX_PROBLEMS = 6;
+/** Default Sections height (rows), same as getGridOptions(). */
+const GRID_DEFAULT_ROWS = 6;
 
 @customElement("homelab-stats-card")
 export class HomelabStatsCard extends LitElement {
@@ -101,7 +103,7 @@ export class HomelabStatsCard extends LitElement {
 
   /** Sections grid: 12 columns wide by default; give it more rows and it fills them. */
   public getGridOptions() {
-    return { columns: 12, rows: 6, min_columns: 6, min_rows: 3 };
+    return { columns: 12, rows: GRID_DEFAULT_ROWS, min_columns: 6, min_rows: 3 };
   }
 
   connectedCallback(): void {
@@ -211,6 +213,8 @@ export class HomelabStatsCard extends LitElement {
     const probItems = [...fill.querySelectorAll(".probs > .prob")] as HTMLElement[];
     const moreRow = fill.querySelector(".probs > .prob-more") as HTMLElement | null;
 
+    const fixedHeight = this.applyGridHeight();
+
     // reset to "everything shown"
     blocks.forEach((b) => (b.hidden = false));
     probItems.forEach((p) => (p.hidden = false));
@@ -226,7 +230,7 @@ export class HomelabStatsCard extends LitElement {
     const hostH = this.getBoundingClientRect().height;
     card.style.flex = "";
     fill.style.display = "";
-    const sized = Math.abs(hostH - naturalH) > 2;
+    const sized = fixedHeight || Math.abs(hostH - naturalH) > 2;
     this.toggleAttribute("sized", sized);
 
     if (sized) {
@@ -264,6 +268,44 @@ export class HomelabStatsCard extends LitElement {
     const hiddenProbs = probBlock?.hidden ? probItems.length : probItems.filter((p) => p.hidden).length;
     const moreN = root.querySelector(".more-n");
     if (moreN) moreN.textContent = hiddenBlocks + hiddenProbs ? `+${hiddenBlocks + hiddenProbs} în detalii` : "detalii";
+  }
+
+  /**
+   * In a Sections dashboard HA does not always hand the cell height down to the card
+   * element (the cell just clips it). Compute it from the card's grid_options.rows and
+   * the section row size, and give the host that height explicitly.
+   * rows: "auto" ("Fit height to content") and masonry views keep the natural height.
+   */
+  /** Returns true when the card got a fixed height (config height or Sections rows). */
+  private applyGridHeight(): boolean {
+    const w = cssLen(this.config.width);
+    this.style.width = w ?? "";
+    this.style.maxWidth = w ? "100%" : "";
+    this.style.marginInline = w ? "auto" : "";
+    const fixed = cssLen(this.config.height);
+    if (fixed) {
+      if (this.style.height !== fixed) this.style.height = fixed;
+      return true;
+    }
+    const cs = getComputedStyle(this);
+    const rowH = parseFloat(cs.getPropertyValue("--row-height"));
+    const cfg = this.config as unknown as {
+      grid_options?: { rows?: number | string };
+      layout_options?: { grid_rows?: number | string };
+    };
+    const cfgRows = cfg.grid_options?.rows ?? cfg.layout_options?.grid_rows;
+    const inSections = rowH > 0 || typeof cfgRows === "number";
+    if (!inSections || cfgRows === "auto") {
+      this.style.height = "";
+      return false;
+    }
+    const rows = Number(cfgRows ?? GRID_DEFAULT_ROWS) || GRID_DEFAULT_ROWS;
+    const rh = rowH > 0 ? rowH : 56;
+    const gapVal = parseFloat(cs.getPropertyValue("--row-gap"));
+    const gap = gapVal >= 0 ? gapVal : 8;
+    const h = Math.round(rows * rh + (rows - 1) * gap);
+    if (this.style.height !== `${h}px`) this.style.height = `${h}px`;
+    return true;
   }
 
   private setMoreRow(row: HTMLElement | null, hidden: HTMLElement[]) {
@@ -396,6 +438,13 @@ export class HomelabStatsCard extends LitElement {
       </div>
     </div>`;
   }
+}
+
+/** 420 -> "420px"; "30rem" / "50vh" stay as given; empty -> undefined. */
+function cssLen(v: number | string | undefined): string | undefined {
+  if (v === undefined || v === null || v === "") return undefined;
+  if (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v).trim())) return `${Number(v)}px`;
+  return String(v).trim();
 }
 
 /** The two gateways already have their own tiles. */
