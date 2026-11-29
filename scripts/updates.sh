@@ -108,7 +108,15 @@ snapshot_ct(){ # id -> creeaza pre-update-*; pastreaza cel mult 2 snapshot-uri p
       echo "eroare: guest $id are deja 2 snapshot-uri facute de mana ($oldest ...); nu le sterg"; return 1
     fi
   done
-  pct snapshot "$id" "pre-update-$(date +%Y%m%d-%H%M)" --description "inainte de update (runbook)" >/dev/null 2>&1 || return 1
+  local err
+  if ! err=$(pct snapshot "$id" "pre-update-$(date +%Y%m%d-%H%M)" --description "inainte de update (runbook)" 2>&1); then
+    if pct config "$id" | grep -qE '^mp[0-9]+: /'; then
+      echo "eroare: nu pot face snapshot la $id (are un folder montat din host); update anulat, nimic schimbat"
+    else
+      echo "eroare: snapshot esuat la $id ($(tail -n1 <<<"$err")); update anulat, nimic schimbat"
+    fi
+    return 1
+  fi
   echo "snapshot pre-update-$(date +%Y%m%d-%H%M) facut"
 }
 
