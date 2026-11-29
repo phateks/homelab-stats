@@ -30,7 +30,11 @@ ACTIONS='start_guest|safe|vmid|Porneste un guest oprit care are onboot=1
 restart_z2m|safe|-|Reporneste serviciul Zigbee2MQTT (LXC 105)
 restart_guest|approve|vmid|Reporneste un VM/LXC (reboot)
 restart_mqtt|approve|-|Reporneste brokerul MQTT (LXC 104) - afecteaza tot ce foloseste MQTT
-test|approve|-|Actiune de test: nu face nimic, verifica fluxul de aprobare'
+test|approve|-|Actiune de test: nu face nimic, verifica fluxul de aprobare
+update_ct|approve|upd|Actualizeaza un container: snapshot inainte, apoi update aplicatie + pachete
+rollback_ct|approve|vmid|Revine un container la ultimul snapshot facut inainte de update
+update_host|approve|-|Actualizeaza Proxmox (apt dist-upgrade), fara restart
+reboot_host|approve|-|Reporneste Proxmox: HA, Frigate si restul sunt oprite cateva minute'
 
 policy_of(){ awk -F'|' -v a="$1" '$1==a{print $2}' <<<"$ACTIONS"; }
 argtype_of(){ awk -F'|' -v a="$1" '$1==a{print $3}' <<<"$ACTIONS"; }
@@ -61,13 +65,32 @@ validate(){ # action arg
   case $(argtype_of "$a") in
     vmid) [[ -n $(guest_kind "$arg") ]] || die "$a cere un VMID existent (primit: '$arg')" ;;
     -)    [[ -z $arg ]] || die "$a nu primeste argument" ;;
+    upd)  "$DIR/updates.sh" ids | grep -qx -- "$arg" && [[ $arg != host ]] || die "$a: '$arg' nu e un container cu update automat" ;;
   esac
   if [[ $a == start_guest ]]; then
     [[ $(guest_status "$arg") != running ]] || die "guest $arg ruleaza deja"
     [[ $(guest_onboot "$arg") == 1 ]] || die "guest $arg nu are onboot=1; nu il pornesc automat"
   fi
   if [[ $a == restart_guest && $arg == 112 ]]; then die "nu repornesc LXC 112 (agy) prin runbook"; fi
+  if [[ $a == rollback_ct ]]; then
+    pct config "$arg" >/dev/null 2>&1 || die "rollback_ct: $arg nu e container"
+    [[ -n $(last_preupdate "$arg") ]] || die "rollback_ct: containerul $arg nu are snapshot pre-update"
+  fi
+  if [[ $a == update_ct || $a == update_host ]] && systemctl list-units --no-legend 'homelab-update-*' | grep -q running; then
+    die "un update ruleaza deja; asteapta sa se termine"
+  fi
   return 0
+}
+
+last_preupdate(){ pvesh get "/nodes/$(hostname)/lxc/$1/snapshot" --output-format json 2>/dev/null \
+  | jq -r '[.[] | select(.name|startswith("pre-update-"))] | sort_by(.snaptime) | last | .name // empty'; }
+
+# Update-urile dureaza: pornesc in fundal (systemd-run) si raporteaza singure la final.
+start_bg(){ # kind arg reason by appr
+  local unit="homelab-update-${2:-host}-$(date +%s)"
+  systemd-run --quiet --collect --unit="$unit" --property=TimeoutStartSec=3600 \
+    "$DIR/runbook.sh" _bg "$1" "${2:-host}" "$3" "$4" "$5" \
+    && echo "pornit in fundal ($unit); primesti rezultatul pe telefon"
 }
 
 # Comenzile fixe. Nimic in afara acestui case nu se executa.
@@ -81,6 +104,12 @@ execute(){ # action arg -> stdout = rezultat
     restart_z2m)   pct exec 105 -- systemctl restart zigbee2mqtt && sleep 5 && pct exec 105 -- systemctl is-active zigbee2mqtt ;;
     restart_mqtt)  pct exec 104 -- systemctl restart mosquitto && sleep 3 && pct exec 104 -- systemctl is-active mosquitto ;;
     test)          echo "test ok (nicio schimbare)" ;;
+    update_ct)     start_bg update "$arg" "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
+    update_host)   start_bg update host "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
+    rollback_ct)   local snap; snap=$(last_preupdate "$arg")
+                   pct rollback "$arg" "$snap" --start 1 && echo "revenit la $snap" ;;
+    reboot_host)   systemd-run --quiet --collect --unit=homelab-reboot --on-active=20 /bin/systemctl reboot \
+                     && echo "Proxmox se reporneste in 20 de secunde" ;;
     *)             echo "nimic de executat"; return 1 ;;
   esac
 }
@@ -92,6 +121,7 @@ log_action(){ # json
 do_execute(){ # action arg reason by approved_by
   local a=$1 arg=$2 reason=$3 by=$4 appr=${5:-}
   local out rc
+  CUR_REASON=$reason CUR_BY=$by CUR_APPR=$appr
   out=$(execute "$a" "$arg" 2>&1); rc=$?
   local entry
   entry=$(jq -nc --arg ts "$(now)" --arg a "$a" --arg arg "$arg" --arg reason "$reason" --arg by "$by" \
@@ -178,11 +208,38 @@ cmd_decide(){
   publish; return $rc
 }
 
+cmd_bg(){ # update <id|host> reason by appr  (rulat de systemd-run)
+  local kind=$1 id=$2 reason=$3 by=$4 appr=$5
+  local logf="/var/log/homelab-check/updates/${id}-$(date +%Y%m%d-%H%M).log" rc summary
+  mkdir -p "$(dirname "$logf")"
+  "$DIR/updates.sh" do "$id" > "$logf" 2>&1; rc=$?
+  summary=$(grep -E '^== .*->|eroare|ATENTIE|rollback_ct' "$logf" | sed 's/^== //' | tail -n 3 | tr '\n' ' ')
+  local a=update_ct; [[ $id == host ]] && a=update_host
+  local entry
+  entry=$(jq -nc --arg ts "$(now)" --arg a "$a" --arg arg "$([[ $id == host ]] || echo "$id")" \
+    --arg target "$([[ $id == host ]] && echo "Proxmox" || echo "$id $(guest_name "$id")")" \
+    --arg reason "$reason" --arg by "$by" --arg appr "$appr" --arg out "${summary:0:300}" --arg log "$logf" \
+    --argjson ok "$([[ $rc == 0 ]] && echo true || echo false)" \
+    '{ts:$ts,action:$a,arg:$arg,target:$target,reason:$reason,by:$by,approved_by:$appr,ok:$ok,result:$out,log:$log}')
+  log_action "$entry"
+  echo "$entry" | mqtt_pub homelab/actions/result 0
+  publish
+  # raportul din HA se actualizeaza cu versiunile noi
+  "$DIR/check.sh" >/dev/null 2>&1 || true
+}
+
 cmd_listen(){
   [[ -n $MQTT_P ]] || die "mqtt.pass lipseste"
   publish
   # Fiecare mesaj: {"id":"...","decision":"approve|ignore"}. Doar propunerile existente pot fi decise.
-  pct exec $MQTT_CT -- mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -t homelab/actions/cmd | while IFS= read -r line; do
+  # homelab/actions/request: {"action":"update_ct","arg":"101"} din card -> propunere (validata ca orice alta)
+  pct exec $MQTT_CT -- mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -v -t homelab/actions/cmd -t homelab/actions/request | while IFS= read -r topic line; do
+    if [[ $topic == homelab/actions/request ]]; then
+      act=$(jq -r '.action // empty' <<<"$line" 2>/dev/null); arg=$(jq -r '.arg // empty' <<<"$line" 2>/dev/null)
+      [[ $act =~ ^[a-z_]{1,20}$ && $arg =~ ^[a-z0-9]{0,6}$ ]] || continue
+      "$0" run "$act" ${arg:+"$arg"} --reason "cerut din card" --by card || true
+      continue
+    fi
     id=$(jq -r '.id // empty' <<<"$line" 2>/dev/null); dec=$(jq -r '.decision // empty' <<<"$line" 2>/dev/null)
     [[ -n $id && -n $dec ]] || continue
     ( flock 9; "$0" decide "$id" "$dec" --by phone ) 9>/run/homelab-runbook.lock || true
@@ -195,5 +252,6 @@ case ${1:-} in
   list)    awk -F'|' '{printf "%-14s %-8s %-5s %s\n",$1,$2,$3,$4}' <<<"$ACTIONS" ;;
   publish) publish ;;
   listen)  cmd_listen ;;
+  _bg)     shift; cmd_bg "$@" ;;
   *)       sed -n '2,15p' "$0"; exit 2 ;;
 esac

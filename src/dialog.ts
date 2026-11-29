@@ -2,9 +2,9 @@ import { LitElement, html, nothing, css, TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
-import { decideAction, Model, shortWhen } from "./model";
+import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { agyTpl, blockHead, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { worst } from "./types";
 
 export type DialogTab = "live" | "problems" | "history" | "actions";
@@ -20,6 +20,7 @@ export class HomelabStatsDialog extends LitElement {
   @property({ reflect: true, type: Boolean }) public light = false;
   @state() public tab: DialogTab = "live";
   @state() private sent: Record<string, string> = {};
+  @state() private requested: Set<string> = new Set();
 
   static styles = [
     tokens,
@@ -85,6 +86,12 @@ export class HomelabStatsDialog extends LitElement {
       .chips.wide { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
       .empty { color: var(--hc-sub); font-size: 13px; padding: 6px 2px; }
       .pends { display: flex; flex-direction: column; gap: 6px; }
+      .reboot {
+        display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-top: 8px;
+        padding: 8px 10px; border-radius: 11px; font-size: 12px;
+        background: color-mix(in srgb, var(--hc-warn) 9%, transparent);
+        border: 1px solid color-mix(in srgb, var(--hc-warn) 35%, transparent);
+      }
       @media (max-width: 640px) {
         .hrow { grid-template-columns: 8px 64px minmax(0, 1fr) minmax(0, 0.8fr); }
         .hrow-res { display: none; }
@@ -207,6 +214,52 @@ export class HomelabStatsDialog extends LitElement {
     }
   }
 
+  private async request(action: string, arg: string, ev: Event) {
+    ev.stopPropagation();
+    const key = `${action}:${arg}`;
+    this.requested = new Set([...this.requested, key]);
+    try {
+      await requestAction(this.hass, action, arg);
+    } catch (e) {
+      console.error("homelab-stats-dialog: request failed", e);
+      const r = new Set(this.requested);
+      r.delete(key);
+      this.requested = r;
+    }
+  }
+
+  private updates(m: Model): TemplateResult | typeof nothing {
+    const list = m.report?.updates ?? [];
+    if (!list.length) return nothing;
+    const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
+    const host = list.find((u) => u.id === "host");
+    const sorted = [...list].sort((x, y) => Number(!!y.has_update) - Number(!!x.has_update));
+    return html`<div>
+      ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(list), list.some((u) => u.has_update) ? "warn" : "ok")}
+      <div class="urows">
+        ${sorted.map((u) => {
+          const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
+          return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
+        })}
+      </div>
+      ${host?.reboot_needed
+        ? html`<div class="reboot">
+            <span>Proxmox are un kernel nou instalat și trebuie repornit. Restart-ul oprește HA, Frigate și restul câteva minute.</span>
+            ${pendKeys.has("reboot_host:")
+              ? html`<span class="muted">de aprobat</span>`
+              : this.requested.has("reboot_host:")
+              ? html`<span class="muted">cerut…</span>`
+              : html`<button class="btn sm warnb" @click=${(e: Event) => this.request("reboot_host", "", e)}>
+                  <ha-icon icon="mdi:restart"></ha-icon>Repornește Proxmox
+                </button>`}
+          </div>`
+        : nothing}
+      <div class="muted" style="margin-top:6px">
+        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); dacă ceva nu merge, poți cere „Revino la snapshot”.
+      </div>
+    </div>`;
+  }
+
   private actions(m: Model): TemplateResult {
     const a = m.agy;
     return html`
@@ -214,6 +267,7 @@ export class HomelabStatsDialog extends LitElement {
       ${m.pending.length
         ? html`<div class="pends">${m.pending.map((p) => pendingTpl(p, this.sent[p.id], (id, d, e) => this.decide(id, d, e), true))}</div>`
         : html`<div class="empty">Nicio acțiune nu așteaptă aprobarea ta.</div>`}
+      ${this.updates(m)}
       ${a
         ? html`<div>
             ${blockHead("mdi:robot-outline", "Ultima analiză agy", "", shortWhen(a.ts), a.status === "ok" ? "" : "warn")}

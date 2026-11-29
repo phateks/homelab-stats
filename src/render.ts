@@ -1,6 +1,6 @@
 import { html, nothing, svg, TemplateResult } from "lit";
-import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, worst } from "./types";
-import { actionLabel, Guest, NetDevice, shortWhen, Tile, stateLabel } from "./model";
+import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
+import { actionLabel, Guest, NetDevice, shortVer, shortWhen, Tile, stateLabel } from "./model";
 
 /** Shared pieces used by both the card and the details dialog. */
 
@@ -214,4 +214,44 @@ export function historyRowTpl(h: ActionLog): TemplateResult {
     <span class="hrow-who">${[h.by, who].filter(Boolean).join(" → ")}</span>
     <span class="hrow-res">${h.result ?? ""}</span>
   </div>`;
+}
+
+// ---------- updates ----------
+
+export type RequestFn = (action: string, arg: string, ev: Event) => void;
+
+/** One component with its update state and an "Update" button (request -> approval). */
+export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean, onRequest: RequestFn): TemplateResult {
+  const app = u.app_update && u.latest ? `${shortVer(u.installed)} → ${shortVer(u.latest)}` : shortVer(u.installed);
+  const pk = u.apt ? `${u.apt} pachete${u.security ? ` (${u.security} securitate)` : ""}` : "";
+  const manual = u.method === "notify";
+  const action = u.id === "host" ? "update_host" : "update_ct";
+  const arg = u.id === "host" ? "" : u.id;
+  const sev = !u.has_update ? "ok" : u.security || u.app_update ? "warn" : "";
+  return html`<div class="urow ${sev}">
+    <span class="dot"></span>
+    <span class="urow-name">${u.name}</span>
+    <span class="urow-ver ${u.app_update ? "new" : ""}">${app}</span>
+    <span class="urow-pk">${[pk, u.note].filter(Boolean).join(" · ")}</span>
+    <span class="urow-act">
+      ${!u.has_update
+        ? html`<span class="muted">la zi</span>`
+        : manual
+        ? html`<span class="muted">manual</span>`
+        : pending
+        ? html`<span class="muted">de aprobat</span>`
+        : requested
+        ? html`<span class="muted">cerut…</span>`
+        : html`<button class="btn sm" @click=${(e: Event) => onRequest(action, arg, e)}>
+            <ha-icon icon="mdi:update"></ha-icon>Actualizează
+          </button>`}
+    </span>
+  </div>`;
+}
+
+export function updatesSummary(list: UpdateItem[]): string {
+  const n = list.filter((u) => u.has_update && u.method !== "notify").length;
+  const sec = list.reduce((a, u) => a + (u.security ?? 0), 0);
+  if (!n) return "totul la zi";
+  return `${n} cu update${sec ? ` · ${sec} securitate` : ""}`;
 }

@@ -178,6 +178,29 @@ export const shared = css`
   .btn.ok { color: var(--hc-ok); border-color: color-mix(in srgb, var(--hc-ok) 45%, transparent); background: color-mix(in srgb, var(--hc-ok) 12%, transparent); }
   .btn:hover { filter: brightness(1.15); }
 
+  /* updates */
+  .urows { display: flex; flex-direction: column; gap: 3px; }
+  .urow {
+    display: grid; grid-template-columns: 8px minmax(70px, 0.9fr) minmax(0, 1fr) minmax(0, 1.3fr) auto;
+    gap: 8px; align-items: center; font-size: 12px; padding: 4px 2px; border-bottom: 1px solid var(--hc-line);
+    min-height: 28px;
+  }
+  .urow.warn .dot { background: var(--hc-warn); }
+  .urow-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .urow-ver { color: var(--hc-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .urow-ver.new { color: var(--hc-warn); }
+  .urow-pk { color: var(--hc-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .urow-act { justify-self: end; }
+  .btn.sm { padding: 3px 9px; font-size: 11.5px; }
+  .btn.warnb { color: var(--hc-warn); border-color: color-mix(in srgb, var(--hc-warn) 45%, transparent); }
+  @container (max-width: 520px) {
+    .urow { grid-template-columns: 8px minmax(0, 1fr) auto; row-gap: 0; }
+    .urow .dot { grid-row: 1 / span 2; }
+    .urow-ver { grid-column: 2; grid-row: 2; font-size: 11px; }
+    .urow-pk { display: none; }
+    .urow-act { grid-column: 3; grid-row: 1 / span 2; }
+  }
+
   /* agy analysis */
   .agy { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
   .agy-sum { line-height: 1.4; }
@@ -270,5 +293,6 @@ export const cardStyles = css`
 export const cardExtra = css`
   .blk.problems, .blk.pending { border: none; padding: 0; }
   .blk.pending { grid-column: 1 / -1; }
+  @container homelab-card (min-width: 820px) { .fill > .blk[data-k="updates"] { grid-column: span 2; } }
   .pends { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px; }
 `;

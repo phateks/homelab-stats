@@ -25,12 +25,29 @@ export interface HistoryDay {
   titles?: string[];
 }
 
+/** One component in the daily update check (scripts/updates.sh). */
+export interface UpdateItem {
+  id: string;
+  name: string;
+  method: string;
+  status: string;
+  installed?: string;
+  latest?: string;
+  app_update?: boolean;
+  apt?: number;
+  security?: number;
+  reboot_needed?: boolean;
+  note?: string;
+  has_update?: boolean;
+}
+
 export interface Report {
   ts?: string;
   overall: Sev;
   problems: Check[];
   checks: Check[];
   history: HistoryDay[];
+  updates: UpdateItem[];
 }
 
 /** A runbook action waiting for approval (sensor.homelab_check_homelab_actions). */
@@ -159,7 +176,7 @@ export const REPORT_GROUPS: Group[] = [
     key: "storage",
     title: "Stocare",
     icon: "mdi:harddisk",
-    match: (c) => pre(c, "store_", "smart_") || one(c, "rootfs", "frigate_disk"),
+    match: (c) => pre(c, "store_", "smart_") || one(c, "rootfs", "frigate_disk", "lvm_thin"),
   },
   {
     key: "host",

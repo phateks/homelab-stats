@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.2.0] - 2026-11-29
+### Added
+- Updates block and Actions-tab section with Update buttons (request -> approval), reboot button after kernel updates, thin-pool usage.
+- Scripts: updates.sh; runbook actions update_ct / rollback_ct / update_host / reboot_host; card requests over MQTT.
+
 ## [1.1.0] - 2026-11-29
 ### Added
 - Actions tab (pending approvals with Approve/Ignore, last agy analysis, action history) and pending block in the card.

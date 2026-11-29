@@ -88,6 +88,10 @@ Phone notification example: [`examples/notify-automation.yaml`](examples/notify-
 | `restart_guest <vmid>` | needs approval | reboots a VM/LXC (never LXC 112 / agy) |
 | `restart_mqtt` | needs approval | restarts the MQTT broker |
 | `test` | needs approval | does nothing; tests the approval flow |
+| `update_ct <vmid>` | needs approval | snapshot + update of a container (see *Updates*) |
+| `rollback_ct <vmid>` | needs approval | back to the last pre-update snapshot |
+| `update_host` | needs approval | Proxmox `apt dist-upgrade`, no reboot |
+| `reboot_host` | needs approval | reboots Proxmox (HA and everything else go down for a few minutes) |
 
 Actions that need approval become *pending* and send a phone notification with **Approve / Ignore** buttons (`homelab/actions/pending`). The buttons publish the decision to `homelab/actions/cmd`; `homelab-actions.service` on the host executes only pending ids it created itself, re-validating them first. Pending proposals expire after 24 h. Results go to `/var/log/homelab-check/actions.jsonl`, to `homelab/actions/result` (phone notification) and to `sensor.homelab_check_homelab_actions` (pending count + history).
 
@@ -112,6 +116,21 @@ Results: `/var/log/homelab-check/agy/YYYY-MM-DD.json`, `sensor.homelab_check_hom
 cp scripts/agy-analyze.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/agy-analyze.sh
 /opt/homelab-check/agy-analyze.sh --force --dry-run   # see exactly what agy would receive
 ```
+
+## Updates (Proxmox host and containers)
+
+`scripts/updates.sh check` runs inside the 08:00 check and adds an `updates` list to the report: for each component the installed and latest version (from GitHub releases or apt) and the number of pending OS packages (and how many are security updates). They show in the card (*Updates* block) and in the popup (*Actions* tab), each with an **Update** button.
+
+| Component | How it is updated (`updates.sh do <id>`) |
+|---|---|
+| Proxmox host | `apt dist-upgrade`, no automatic reboot (a separate `reboot_host` action, with a warning) |
+| community-scripts LXCs (ESPHome, Mosquitto, Zigbee2MQTT, Node-RED, qBittorrent, Jellyfin, Heimdall) | their `update` script in silent mode (`PHS_SILENT=1`, first/default menu choice) + OS packages |
+| cloudflared | apt (Cloudflare repo) |
+| ebusd | the matching `.deb` from the GitHub release (same Debian codename / MQTT variant) + OS packages |
+| agy | `agy update` + OS packages |
+| Frigate (VM, docker-compose) | info only — update by hand, the config changes between versions |
+
+The **Update** button publishes a request (`homelab/actions/request`); the runbook turns it into a proposal that needs approval. Container updates take a snapshot first (`pre-update-*`, at most 2 snapshots per guest; manual snapshots are never deleted) and run in the background (`systemd-run`); the result arrives as a phone notification and the report is refreshed. `rollback_ct <id>` (approval) returns a container to its last pre-update snapshot.
 
 ## Installation
 

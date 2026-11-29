@@ -2,7 +2,7 @@ import { LitElement, html, nothing, TemplateResult, PropertyValues, css } from "
 import { customElement, property, state } from "lit/decorators.js";
 import { HomeAssistant } from "custom-card-helpers";
 import { CARD_VERSION, Check, DEFAULTS, HomelabCardConfig, REPORT_GROUPS } from "./types";
-import { decideAction, Model, ModelBuilder } from "./model";
+import { decideAction, Model, ModelBuilder, requestAction } from "./model";
 import { tokens, shared, cardStyles, cardExtra } from "./styles";
 import {
   blockHead,
@@ -13,6 +13,8 @@ import {
   netChip,
   pendingTpl,
   problemTpl,
+  updateRowTpl,
+  updatesSummary,
   reportSummaryChips,
   storageBars,
   streak,
@@ -59,6 +61,8 @@ export class HomelabStatsCard extends LitElement {
   @state() private sparks: Record<string, number[]> = {};
   /** Decisions sent from this card, until the runbook sensor drops the item. */
   @state() private sent: Record<string, string> = {};
+  /** Update requests sent from the card ("action:arg"), until a pending item shows up. */
+  @state() private requested: Set<string> = new Set();
 
   private model?: Model;
   private dialog?: HomelabStatsDialog;
@@ -129,7 +133,7 @@ export class HomelabStatsCard extends LitElement {
   }
 
   protected shouldUpdate(changed: PropertyValues): boolean {
-    if (changed.has("config") || changed.has("sparks") || changed.has("sent")) return true;
+    if (changed.has("config") || changed.has("sparks") || changed.has("sent") || changed.has("requested")) return true;
     const old = changed.get("hass") as HomeAssistant | undefined;
     if (!old || !this.config) return true;
     if (old.themes !== this.hass.themes) return true;
@@ -157,6 +161,25 @@ export class HomelabStatsCard extends LitElement {
     const t = (["live", "problems", "history", "actions"] as const).find((x) => x === tab) ?? "actions";
     this.openDialog(t);
   };
+
+  private async request(action: string, arg: string, ev: Event) {
+    ev.stopPropagation();
+    const key = `${action}:${arg}`;
+    this.requested = new Set([...this.requested, key]);
+    window.setTimeout(() => {
+      const r = new Set(this.requested);
+      r.delete(key);
+      this.requested = r;
+    }, 60000);
+    try {
+      await requestAction(this.hass, action, arg);
+    } catch (e) {
+      console.error("homelab-stats-card: request failed", e);
+      const r = new Set(this.requested);
+      r.delete(key);
+      this.requested = r;
+    }
+  }
 
   private async decide(id: string, decision: "approve" | "ignore", ev: Event) {
     ev.stopPropagation();
@@ -486,6 +509,20 @@ export class HomelabStatsCard extends LitElement {
         ${blockHead("mdi:clipboard-check-outline", "Verificare zilnică", "08:00", m.reportWhen.text)}
         <div class="chips">${reportSummaryChips(r.checks)}${this.backupChip(r.checks)}</div>
       </div>`);
+      const upd = r.updates.filter((u) => u.has_update);
+      if (r.updates.length) {
+        const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
+        out.push(html`<div class="blk" data-k="updates">
+          ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(r.updates), upd.length ? "warn" : "ok")}
+          ${upd.length
+            ? html`<div class="urows">${upd.slice(0, 4).map((u) => {
+                const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
+                return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
+              })}</div>
+              ${upd.length > 4 ? html`<div class="muted">+${upd.length - 4} în Acțiuni</div>` : nothing}`
+            : html`<div class="muted">Toate componentele sunt la zi.</div>`}
+        </div>`);
+      }
       if (r.checks.some((c) => c.id.startsWith("store_"))) {
         out.push(html`<div class="blk" data-k="storage">${blockHead("mdi:harddisk", "Stocare", "08:00")}${storageBars(r.checks)}</div>`);
       }

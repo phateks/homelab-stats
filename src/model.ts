@@ -196,6 +196,7 @@ export class ModelBuilder {
       problems: roots.map((p) => ({ ...p, source: "report" as const })),
       checks,
       history: Array.isArray(a.history) ? a.history : [],
+      updates: Array.isArray(a.updates) ? a.updates : [],
     };
   }
 
@@ -470,6 +471,10 @@ const ACTION_RO: Record<string, string> = {
   restart_z2m: "Repornește Zigbee2MQTT",
   restart_mqtt: "Repornește MQTT",
   test: "Test",
+  update_ct: "Actualizează",
+  update_host: "Actualizează Proxmox",
+  rollback_ct: "Revino la snapshot",
+  reboot_host: "Repornește Proxmox",
   none: "Nicio acțiune",
 };
 export function actionLabel(a: string): string {
@@ -486,4 +491,18 @@ export function shortWhen(ts?: string): string {
   const day0 = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day0(now) - day0(d)) / 86400000);
   return diff === 0 ? `azi ${hm}` : diff === 1 ? `ieri ${hm}` : `${d.toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit" })} ${hm}`;
+}
+
+/** Ask the runbook (on the Proxmox host) for an action; approval actions become pending. */
+export async function requestAction(hass: HomeAssistant, action: string, arg = ""): Promise<void> {
+  await hass.callService("mqtt", "publish", {
+    topic: "homelab/actions/request",
+    payload: JSON.stringify({ action, arg }),
+  });
+}
+
+/** Strip packaging noise from a version for display: "2.1.4-0mosquitto1~trixie1" -> "2.1.4". */
+export function shortVer(v?: string): string {
+  if (!v) return "";
+  return v.replace(/^(v|release-)/, "").replace(/[-+~].*$/, "");
 }

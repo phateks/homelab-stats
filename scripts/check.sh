@@ -108,6 +108,14 @@ else
   add frigate_disk "Disk inregistrari" ok "$rec%" "Frigate sterge singur inregistrarile vechi"
 fi
 
+# --- LVM thin pool (unde stau discurile si snapshot-urile)
+tp=$(lvs --noheadings -o data_percent pve/data 2>/dev/null | tr -d ' ' | cut -d. -f1)
+if [[ -n $tp ]]; then add lvm_thin "Thin pool local-lvm" "$(lvl "$tp")" "$tp%" "discuri + snapshot-uri"; fi
+
+# --- Update-uri (informativ, nu intra in probleme)
+UPD=$("$DIR/updates.sh" check 2>/dev/null)
+[[ -n $UPD ]] || UPD='[]'
+
 # --- Asamblare raport
 # Grupare dupa cauza: o problema are "parent" daca ceva de care depinde e si el cazut
 # (ex. camerele depind de Frigate, Frigate de VM 111). Cardul si notificarea arata doar
@@ -139,7 +147,7 @@ echo "$J" > "$OUT/$D.json"; ln -sf "$D.json" "$OUT/latest.json"
 find "$OUT" -name '20*.json' -mtime +30 -delete
 # Istoric: ultimele 7 rapoarte zilnice (rezumat), pentru cardul din HA.
 H=$(ls "$OUT"/20*.json 2>/dev/null | sort | tail -7 | xargs -r -n1 jq -c '{date:(.ts[0:10]),overall,n_crit,n_warn,titles:[.problems[]?.title]}' | jq -sc .)
-J=$(jq -c --argjson h "${H:-[]}" '.history = $h' <<<"$J")
+J=$(jq -c --argjson h "${H:-[]}" --argjson u "$UPD" '.history = $h | .updates = $u' <<<"$J")
 echo "$J" > "$OUT/$D.json"
 
 # --- MQTT discovery + stare (retained)
