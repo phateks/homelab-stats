@@ -2,6 +2,7 @@
 Description=Homelab check zilnic la 08:00
 
 [Timer]
+OnBootSec=5min
 OnCalendar=*-*-* 08:00:00
 Persistent=true
 
