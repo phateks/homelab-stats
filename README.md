@@ -75,6 +75,29 @@ Edit the variables at the top of the script (HA and Frigate URLs, MQTT container
 
 Phone notification example: [`examples/notify-automation.yaml`](examples/notify-automation.yaml).
 
+## Runbook: repairs with an allowlist (Proxmox host)
+
+`scripts/runbook.sh` is the only way repairs happen. It knows a fixed list of actions, each with a fixed command; whoever proposes (you, Claude, agy) can only pass an action id and a validated argument.
+
+| Action | Policy | What it does |
+|---|---|---|
+| `start_guest <vmid>` | safe (runs at once) | starts a stopped guest that has `onboot=1` |
+| `restart_z2m` | safe | restarts Zigbee2MQTT in LXC 105 |
+| `restart_guest <vmid>` | needs approval | reboots a VM/LXC (never LXC 112 / agy) |
+| `restart_mqtt` | needs approval | restarts the MQTT broker |
+| `test` | needs approval | does nothing; tests the approval flow |
+
+Actions that need approval become *pending* and send a phone notification with **Approve / Ignore** buttons (`homelab/actions/pending`). The buttons publish the decision to `homelab/actions/cmd`; `homelab-actions.service` on the host executes only pending ids it created itself, re-validating them first. Pending proposals expire after 24 h. Results go to `/var/log/homelab-check/actions.jsonl`, to `homelab/actions/result` (phone notification) and to `sensor.homelab_check_homelab_actions` (pending count + history).
+
+```bash
+cp scripts/runbook.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/runbook.sh
+cp scripts/homelab-actions.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-actions
+/opt/homelab-check/runbook.sh list
+/opt/homelab-check/runbook.sh run test --reason "check the phone buttons"
+```
+
+HA automations for the notifications: [`examples/actions-automations.yaml`](examples/actions-automations.yaml).
+
 ## Installation
 
 **HACS:** Frontend → ⋮ → Custom repositories → `https://github.com/phateks/homelab-stats` (Dashboard) → install *Homelab Stats Card*.

@@ -1,0 +1,58 @@
+# Notificări pentru runbook (scripts/runbook.sh). Înlocuiește notify.mobile_app_vlads_iphone cu telefonul tău.
+- id: homelab_action_pending
+  alias: Homelab - cere aprobare actiune
+  mode: queued
+  triggers:
+    - trigger: mqtt
+      topic: homelab/actions/pending
+  actions:
+    - action: notify.mobile_app_vlads_iphone
+      data:
+        title: "Homelab: aprobi actiunea?"
+        message: >-
+          {{ trigger.payload_json.desc }}{{ ' — ' ~ trigger.payload_json.target if trigger.payload_json.target else '' }}
+          {%- if trigger.payload_json.reason %}
+          Motiv: {{ trigger.payload_json.reason }}{% endif %}
+          Propus de: {{ trigger.payload_json.by }}
+        data:
+          tag: "homelab_action_{{ trigger.payload_json.id }}"
+          group: homelab
+          push:
+            interruption-level: time-sensitive
+          actions:
+            - action: "HL_APPROVE_{{ trigger.payload_json.id }}"
+              title: Aprobă
+            - action: "HL_IGNORE_{{ trigger.payload_json.id }}"
+              title: Ignoră
+              destructive: true
+- id: homelab_action_decision
+  alias: Homelab - trimite decizia la runbook
+  mode: queued
+  triggers:
+    - trigger: event
+      event_type: mobile_app_notification_action
+  conditions:
+    - condition: template
+      value_template: "{{ trigger.event.data.action is string and trigger.event.data.action.startswith('HL_') }}"
+  actions:
+    - action: mqtt.publish
+      data:
+        topic: homelab/actions/cmd
+        payload: >-
+          {% set a = trigger.event.data.action %}
+          {{ {'id': a.split('_', 2)[2], 'decision': 'approve' if a.startswith('HL_APPROVE_') else 'ignore'} | tojson }}
+- id: homelab_action_result
+  alias: Homelab - rezultat actiune
+  mode: queued
+  triggers:
+    - trigger: mqtt
+      topic: homelab/actions/result
+  actions:
+    - action: notify.mobile_app_vlads_iphone
+      data:
+        title: >-
+          Homelab: {{ trigger.payload_json.action }}{{ ' ' ~ trigger.payload_json.target if trigger.payload_json.target else '' }} {{ 'reusit' if trigger.payload_json.ok else 'ESUAT' }}
+        message: >-
+          {{ trigger.payload_json.result }}{{ ' (automat)' if trigger.payload_json.approved_by == 'auto' else '' }}
+        data:
+          group: homelab
