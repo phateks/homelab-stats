@@ -150,7 +150,7 @@ cmd_do(){
   case $method in
     host) apt_upgrade host || rc=$? ;;
     cs)   pct exec "$id" -- env TERM=dumb DEBIAN_FRONTEND=noninteractive PHS_SILENT=1 bash -c update </dev/null 2>&1 \
-            | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | tr '\r' '\n' | grep -E 'Updated|updated|ERROR|error|No update|already|✖|✔' | tail -n 15
+            | sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' | tr '\r' '\n' | grep -E 'Updated|updated|ERROR|error|No update|already|✖|✔' | tail -n 15 | tee "/tmp/homelab-cs-$id.log"
           rc=${PIPESTATUS[0]}
           (( rc == 0 )) && { apt_upgrade "$id" || rc=$?; } ;;
     apt)  apt_upgrade "$id" || rc=$? ;;
@@ -168,6 +168,13 @@ cmd_do(){
   esac
   if (( rc == 0 )) && ! wait_service "$id" "$svc"; then echo "eroare: serviciul $svc nu ruleaza dupa update"; rc=3; fi
   after=$(installed_version "$id" "$vspec" | head -n1)
+  # scriptul de update poate refuza si totusi iesi cu 0: daca exista versiune noua si nu s-a schimbat nimic, e esec
+  local latest; latest=$(latest_version "$id" "$(field "$id" 6)" | head -n1)
+  if (( rc == 0 )) && [[ $method == cs && -n $latest && -n $before && "$(norm "$after")" == "$(norm "$before")" ]] \
+     && dpkg --compare-versions "$(norm "$before")" lt "$(norm "$latest")"; then
+    local why; why=$(grep -m1 -E '✖' "/tmp/homelab-cs-$id.log" 2>/dev/null | sed -E 's/^[[:space:]]*✖️?[[:space:]]*//')
+    echo "eroare: aplicatia a ramas la $before (noua: $latest)${why:+: $why}"; rc=4
+  fi
   echo "== $name: $before -> $after (rc=$rc)"
   if [[ $id == host ]]; then
     local running newest
