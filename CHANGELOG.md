@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.2] - 2026-11-29
+### Changed
+- Update button only when a new app version exists (on the host: any Proxmox update). OS packages alone show "La zi" with the package count as info; they are installed with the next app update.
+### Fixed
+- Runbook listener dropped every MQTT message (card requests and phone approvals) after it started listening on two topics.
+- Heimdall version not read after an update (version file moved to /root/.heimdall).
+
 ## [1.2.1] - 2026-11-29
 ### Added
 - Updates block and Actions-tab section with Update buttons (request -> approval), reboot button after kernel updates, thin-pool usage.

@@ -5,7 +5,7 @@ import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
 import { agyTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
-import { worst } from "./types";
+import { isActionable, worst } from "./types";
 
 export type DialogTab = "live" | "problems" | "history" | "actions";
 
@@ -233,9 +233,9 @@ export class HomelabStatsDialog extends LitElement {
     if (!list.length) return nothing;
     const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
     const host = list.find((u) => u.id === "host");
-    const sorted = [...list].sort((x, y) => Number(!!y.has_update) - Number(!!x.has_update));
+    const sorted = [...list].sort((x, y) => Number(isActionable(y)) - Number(isActionable(x)));
     return html`<div>
-      ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(list), list.some((u) => u.has_update) ? "warn" : "ok")}
+      ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(list), list.some(isActionable) ? "warn" : "ok")}
       <div class="urows">
         ${sorted.map((u) => {
           const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;

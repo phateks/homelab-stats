@@ -41,6 +41,12 @@ export interface UpdateItem {
   has_update?: boolean;
 }
 
+/** Update care merita buton: versiune noua de aplicatie (la host: orice update Proxmox). Pachetele OS singure = "La zi". */
+export function isActionable(u: UpdateItem): boolean {
+  if (!u.has_update || u.method === "notify") return false;
+  return !!u.app_update || (u.id === "host" && (u.apt ?? 0) > 0);
+}
+
 export interface Report {
   ts?: string;
   overall: Sev;

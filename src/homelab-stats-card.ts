@@ -1,7 +1,7 @@
 import { LitElement, html, nothing, TemplateResult, PropertyValues, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { HomeAssistant } from "custom-card-helpers";
-import { CARD_VERSION, Check, DEFAULTS, HomelabCardConfig, REPORT_GROUPS } from "./types";
+import { CARD_VERSION, Check, DEFAULTS, HomelabCardConfig, isActionable, REPORT_GROUPS } from "./types";
 import { decideAction, Model, ModelBuilder, requestAction } from "./model";
 import { tokens, shared, cardStyles, cardExtra } from "./styles";
 import {
@@ -509,7 +509,7 @@ export class HomelabStatsCard extends LitElement {
         ${blockHead("mdi:clipboard-check-outline", "Verificare zilnică", "08:00", m.reportWhen.text)}
         <div class="chips">${reportSummaryChips(r.checks)}${this.backupChip(r.checks)}</div>
       </div>`);
-      const upd = r.updates.filter((u) => u.has_update);
+      const upd = r.updates.filter(isActionable);
       if (r.updates.length) {
         const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
         out.push(html`<div class="blk" data-k="updates">

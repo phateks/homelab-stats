@@ -26,7 +26,7 @@ COMPONENTS='host|Proxmox VE|host|-|dpkg:pve-manager|apt:pve-manager
 107|qBittorrent|cs|qbittorrent-nox|qbit|gh:qbittorrent/qBittorrent
 108|Jellyfin|cs|jellyfin|dpkg:jellyfin-server|apt:jellyfin-server
 109|ebusd|deb|ebusd|dpkg:ebusd|gh:john30/ebusd
-110|Heimdall|cs|heimdall|file:/opt/Heimdall-Dashboard_version.txt|gh:linuxserver/Heimdall
+110|Heimdall|cs|heimdall|file:/root/.heimdall /opt/Heimdall-Dashboard_version.txt|gh:linuxserver/Heimdall
 112|agy|agy|-|agy|-
 111|Frigate|notify|-|frigate|gh:blakeblackshear/frigate'
 
@@ -43,7 +43,7 @@ installed_version(){ # id spec
     dpkg:*)    in_guest "$id" "dpkg-query -W -f='\${Version}' ${spec#dpkg:} 2>/dev/null" ;;
     pkgjson:*) in_guest "$id" "jq -r .version ${spec#pkgjson:}/package.json 2>/dev/null" ;;
     npm:*)     in_guest "$id" "npm ls -g ${spec#npm:} --depth=0 2>/dev/null | grep -o '${spec#npm:}@[^ ]*' | cut -d@ -f2" ;;
-    file:*)    in_guest "$id" "cat ${spec#file:} 2>/dev/null" ;;
+    file:*)    in_guest "$id" "cat ${spec#file:} 2>/dev/null | head -n1" ;;  # prima cale existenta castiga
     esphome)   in_guest "$id" "(/opt/esphome/.venv/bin/esphome version 2>/dev/null || esphome version 2>/dev/null) | awk '{print \$2}'" ;;
     qbit)      in_guest "$id" "qbittorrent-nox --version 2>/dev/null | awk '{print \$2}'" ;;
     agy)       pct exec 112 -- su - agy -c '~/.local/bin/agy --version' 2>/dev/null | head -n1 ;;

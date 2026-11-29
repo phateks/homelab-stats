@@ -1,5 +1,5 @@
 import { html, nothing, svg, TemplateResult } from "lit";
-import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
+import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, isActionable, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
 import { actionLabel, Guest, NetDevice, shortVer, shortWhen, Tile, stateLabel } from "./model";
 
 /** Shared pieces used by both the card and the details dialog. */
@@ -227,15 +227,20 @@ export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean
   const manual = u.method === "notify";
   const action = u.id === "host" ? "update_host" : "update_ct";
   const arg = u.id === "host" ? "" : u.id;
-  const sev = !u.has_update ? "ok" : u.security || u.app_update ? "warn" : "";
+  // Butonul apare doar cand exista o versiune noua a aplicatiei (la host: orice update Proxmox).
+  // Pachetele OS raman doar informative si se instaleaza odata cu urmatorul update de aplicatie.
+  const actionable = isActionable(u);
+  const sev = actionable ? "warn" : "ok";
   return html`<div class="urow ${sev}">
     <span class="dot"></span>
     <span class="urow-name">${u.name}</span>
     <span class="urow-ver ${u.app_update ? "new" : ""}">${app}</span>
     <span class="urow-pk">${[pk, u.note].filter(Boolean).join(" · ")}</span>
     <span class="urow-act">
-      ${!u.has_update
-        ? html`<span class="muted">la zi</span>`
+      ${manual && u.has_update
+        ? html`<span class="muted">manual</span>`
+        : !actionable
+        ? html`<span class="muted">La zi</span>`
         : manual
         ? html`<span class="muted">manual</span>`
         : pending
@@ -250,8 +255,7 @@ export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean
 }
 
 export function updatesSummary(list: UpdateItem[]): string {
-  const n = list.filter((u) => u.has_update && u.method !== "notify").length;
-  const sec = list.reduce((a, u) => a + (u.security ?? 0), 0);
+  const n = list.filter(isActionable).length;
   if (!n) return "totul la zi";
-  return `${n} cu update${sec ? ` · ${sec} securitate` : ""}`;
+  return `${n} cu update`;
 }
