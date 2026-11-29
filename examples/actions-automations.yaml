@@ -56,3 +56,21 @@
           {{ trigger.payload_json.result }}{{ ' (automat)' if trigger.payload_json.approved_by == 'auto' else '' }}
         data:
           group: homelab
+- id: homelab_agy_result
+  alias: Homelab - concluzia agy
+  mode: queued
+  triggers:
+    - trigger: mqtt
+      topic: homelab/agy/result
+  actions:
+    - action: notify.mobile_app_vlads_iphone
+      data:
+        title: >-
+          Homelab · agy{{ ' (eroare)' if trigger.payload_json.status != 'ok' else '' }}
+        message: >-
+          {{ trigger.payload_json.summary }}
+          {%- if trigger.payload_json.proposal is defined and trigger.payload_json.proposal.action != 'none' %}
+          Propunere: {{ trigger.payload_json.proposal.action }} {{ trigger.payload_json.proposal.arg }} (vezi notificarea de aprobare){% endif %}
+        data:
+          tag: homelab_agy
+          group: homelab

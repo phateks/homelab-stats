@@ -1,8 +1,10 @@
 [Unit]
-Description=Homelab daily health check (fara AI)
+Description=Homelab daily health check (fara AI) + analiza agy daca sunt probleme
 After=network-online.target pve-guests.service
 
 [Service]
 Type=oneshot
 ExecStart=/opt/homelab-check/check.sh
-TimeoutStartSec=300
+# agy ruleaza doar daca raportul are probleme; o eroare aici nu strica verificarea
+ExecStartPost=-/opt/homelab-check/agy-analyze.sh
+TimeoutStartSec=900

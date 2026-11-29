@@ -134,7 +134,8 @@ cmd_run(){
   esac; done
   [[ $by =~ ^[a-z0-9_-]{1,20}$ ]] || die "--by invalid"
   validate "$a" "$arg"
-  if [[ $(policy_of "$a") == safe ]]; then
+  # propunerile lui agy cer mereu aprobarea, chiar si cele "safe"
+  if [[ $(policy_of "$a") == safe && $by != agy ]]; then
     do_execute "$a" "$arg" "$reason" "$by" "auto"; local rc=$?
     publish; return $rc
   fi

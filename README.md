@@ -98,6 +98,19 @@ cp scripts/homelab-actions.service /etc/systemd/system/ && systemctl daemon-relo
 
 HA automations for the notifications: [`examples/actions-automations.yaml`](examples/actions-automations.yaml).
 
+## agy: analysis of the morning problems (optional)
+
+When the 08:00 report has problems, `scripts/agy-analyze.sh` (run as `ExecStartPost` of `homelab-check.service`) collects the relevant context from the host — guest status and tasks, kernel OOM lines, Zigbee2MQTT / Frigate logs, storage, the last backup log — removes secrets (MQTT password, `password=`/`token=`-style values, long tokens, public IPs) and hands it to [agy](https://antigravity.google) in LXC 112.
+
+agy gets everything inside the prompt and runs with `--sandbox --mode plan` in headless mode, where every tool permission is denied: it has no SSH, no HA token and cannot run commands. It must answer with a fixed JSON schema: a short summary, per-problem cause (and whether it is normal), confidence, and at most one proposal from the runbook allowlist (or `none`). A proposal goes through `runbook.sh run … --by agy`, which **always asks for approval**, even for actions that are normally "safe".
+
+Results: `/var/log/homelab-check/agy/YYYY-MM-DD.json`, `sensor.homelab_check_homelab_agy` (MQTT), and a phone notification with the summary (`homelab/agy/result`).
+
+```bash
+cp scripts/agy-analyze.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/agy-analyze.sh
+/opt/homelab-check/agy-analyze.sh --force --dry-run   # see exactly what agy would receive
+```
+
 ## Installation
 
 **HACS:** Frontend → ⋮ → Custom repositories → `https://github.com/phateks/homelab-stats` (Dashboard) → install *Homelab Stats Card*.
