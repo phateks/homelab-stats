@@ -48,7 +48,7 @@ installed_version(){ # id spec
     npm:*)     in_guest "$id" "npm ls -g ${spec#npm:} --depth=0 2>/dev/null | grep -o '${spec#npm:}@[^ ]*' | cut -d@ -f2" ;;
     file:*)    in_guest "$id" "cat ${spec#file:} 2>/dev/null | head -n1" ;;  # prima cale existenta castiga
     esphome)   in_guest "$id" "(/opt/esphome/.venv/bin/esphome version 2>/dev/null || esphome version 2>/dev/null) | awk '{print \$2}'" ;;
-    qbit)      in_guest "$id" "qbittorrent-nox --version 2>/dev/null | awk '{print \$2}'" ;;
+    qbit)      in_guest "$id" "(/opt/qbittorrent/qbittorrent-nox --version 2>/dev/null || qbittorrent-nox --version 2>/dev/null) | awk '{print \$2}'" ;;
     agy)       pct exec 112 -- su - agy -c '~/.local/bin/agy --version' 2>/dev/null | head -n1 ;;
     frigate)   curl -s -m5 "$FRIGATE/api/version" | cut -d- -f1 ;;
   esac
