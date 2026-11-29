@@ -71,6 +71,13 @@ export class HomelabStatsCard extends LitElement {
       .problems.compact-probs .prob { padding: 5px 9px; }
       .problems.compact-probs .prob > ha-icon { grid-row: auto; margin: 0; --mdc-icon-size: 15px; }
       :host([nospark]) .spark { display: none; }
+      :host([nosub]) .tile-sub { display: none; }
+      :host([mini]) .title-sub, :host([mini]) .footer { display: none; }
+      :host([mini]) ha-card { padding: 9px 10px; gap: 7px; }
+      :host([mini]) .title-icon { width: 28px; height: 28px; border-radius: 9px; }
+      :host([mini]) .tile { padding: 6px 9px; }
+      :host([mini]) .tile-val { font-size: 16px; }
+      :host([mini]) .tile .bar { margin-top: 4px; }
     `,
   ];
 
@@ -94,7 +101,7 @@ export class HomelabStatsCard extends LitElement {
 
   /** Sections grid: 12 columns wide by default; give it more rows and it fills them. */
   public getGridOptions() {
-    return { columns: 12, rows: 4, min_columns: 6, min_rows: 3 };
+    return { columns: 12, rows: 6, min_columns: 6, min_rows: 3 };
   }
 
   connectedCallback(): void {
@@ -179,9 +186,20 @@ export class HomelabStatsCard extends LitElement {
   }
 
   /**
-   * Decide what fits. In a Sections grid cell the card has a fixed height: blocks are
-   * added in priority order while they fit (problems first, then guests, UniFi, ...).
-   * In masonry the card has no fixed height and shows a fixed number of blocks.
+   * Decide what fits, always in the same order.
+   *
+   * Masonry (the card sets its own height): tiles + `blocks` extra blocks.
+   *
+   * Sections grid (the dashboard gives a fixed height): start with everything and,
+   * while the content overflows, apply these steps one by one:
+   *   1. hide extra blocks, lowest priority first (cameras, history, storage,
+   *      report summary, UniFi, guests) — problems stay
+   *   2. hide the 24h sparklines
+   *   3. problems as one-line rows (no details / effects)
+   *   4. fewer problem rows, replaced by "+N probleme (k critice)"
+   *   5. hide the secondary line in the tiles
+   *   6. mini mode: smaller tiles, no subtitle, no footer
+   *   7. hide the problems block (the badge still shows the count)
    */
   private layoutPass() {
     const root = this.renderRoot as ShadowRoot;
@@ -193,38 +211,43 @@ export class HomelabStatsCard extends LitElement {
     const probItems = [...fill.querySelectorAll(".probs > .prob")] as HTMLElement[];
     const moreRow = fill.querySelector(".probs > .prob-more") as HTMLElement | null;
 
-    // reset
+    // reset to "everything shown"
     blocks.forEach((b) => (b.hidden = false));
     probItems.forEach((p) => (p.hidden = false));
     probBlock?.classList.remove("compact-probs");
-    this.removeAttribute("nospark");
+    for (const a of ["nospark", "nosub", "mini"]) this.removeAttribute(a);
+    this.setMoreRow(moreRow, []);
 
-    // Is the height imposed from outside? Hide the blocks, let the card take its
-    // natural height and see whether the host still keeps a bigger one.
+    // Height imposed from outside? Collapse the card to its natural height (no
+    // blocks); in masonry the host follows it, in a grid cell it does not.
     fill.style.display = "none";
     card.style.flex = "none";
     const naturalH = card.getBoundingClientRect().height;
     const hostH = this.getBoundingClientRect().height;
     card.style.flex = "";
     fill.style.display = "";
-    const sized = hostH > naturalH + 24;
+    const sized = Math.abs(hostH - naturalH) > 2;
     this.toggleAttribute("sized", sized);
 
     if (sized) {
-      // Tiles alone do not fit: drop the sparklines first.
-      if (naturalH > hostH + 1) this.setAttribute("nospark", "");
-      const over = () => fill.scrollHeight > fill.clientHeight + 1;
-      for (let i = blocks.length - 1; i >= 0 && over(); i--) {
-        if (blocks[i] !== probBlock) blocks[i].hidden = true;
+      const over = () => card.scrollHeight > card.clientHeight + 1 || fill.scrollHeight > fill.clientHeight + 1;
+      const steps: Array<() => void> = [];
+      for (const b of [...blocks].reverse()) if (b !== probBlock) steps.push(() => (b.hidden = true));
+      steps.push(() => this.setAttribute("nospark", ""));
+      if (probBlock) steps.push(() => probBlock.classList.add("compact-probs"));
+      for (let i = probItems.length - 1; i >= 1; i--) {
+        steps.push(() => {
+          probItems[i].hidden = true;
+          this.setMoreRow(moreRow, probItems.slice(i));
+        });
       }
-      if (over() && probBlock) probBlock.classList.add("compact-probs");
-      let visible = probItems.length;
-      while (over() && visible > 0) {
-        probItems[--visible].hidden = true;
-        this.setMoreRow(moreRow, probItems.slice(visible));
+      steps.push(() => this.setAttribute("nosub", ""));
+      steps.push(() => this.setAttribute("mini", ""));
+      if (probBlock) steps.push(() => (probBlock.hidden = true));
+      for (const step of steps) {
+        if (!over()) break;
+        step();
       }
-      if (over() && probBlock && visible === 0) probBlock.hidden = true;
-      this.setMoreRow(moreRow, probItems.slice(visible));
     } else {
       const want = Math.max(0, this.config.blocks ?? DEFAULTS.blocks);
       let shown = 0;
@@ -237,8 +260,8 @@ export class HomelabStatsCard extends LitElement {
       this.setMoreRow(moreRow, probItems.slice(MASONRY_MAX_PROBLEMS));
     }
 
-    const hiddenBlocks = blocks.filter((b) => b.hidden).length;
-    const hiddenProbs = probItems.filter((p) => p.hidden).length;
+    const hiddenBlocks = blocks.filter((b) => b.hidden && b !== probBlock).length;
+    const hiddenProbs = probBlock?.hidden ? probItems.length : probItems.filter((p) => p.hidden).length;
     const moreN = root.querySelector(".more-n");
     if (moreN) moreN.textContent = hiddenBlocks + hiddenProbs ? `+${hiddenBlocks + hiddenProbs} în detalii` : "detalii";
   }

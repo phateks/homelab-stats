@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1] - 2026-11-29
+### Fixed
+- Auto-sizing when the Sections cell is smaller than the content (tiles were clipped).
+- Fixed order of what is hidden when space runs out; mini mode for very small cells.
+### Changed
+- Default Sections size 12 × 6 rows.
+
 ## [1.0.0] - 2026-11-29
 ### Added
 - Live tiles (Internet, Proxmox, UniFi gateway, remote site) with 24h sparklines.

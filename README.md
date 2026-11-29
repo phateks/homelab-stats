@@ -24,7 +24,19 @@ A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways a
 6. Last 7 reports
 7. Frigate cameras
 
-The card measures itself: give it more rows/columns in a **Sections** dashboard and it shows more. Wide cards place blocks side by side (2 columns from 820px, 3 from 1100px). In a masonry dashboard it shows `blocks` extra blocks.
+The card measures itself: give it more rows/columns in a **Sections** dashboard and it shows more. Wide cards place blocks side by side (2 columns from 820px, 3 from 1100px). In a masonry dashboard (or with *Fit height to content*) it shows `blocks` extra blocks.
+
+**When the cell is too small**, things are removed in this fixed order until it fits:
+
+1. extra blocks, lowest priority first (problems stay)
+2. 24h sparklines
+3. problems as one-line rows
+4. fewer problem rows, replaced by “+N problems (k critical)”
+5. the secondary line in the tiles
+6. mini mode: smaller tiles, no subtitle, no footer
+7. the problems block (the badge still shows the count)
+
+Rough guide (Sections rows): 3 rows = mini tiles only · 4 rows = tiles · 6 rows (default) = tiles with sparklines, plus one block on wide cards · 8–10 rows = several blocks.
 
 **Incident mode:** problems come first, worst first. A cause and its effects are one entry (e.g. *VM 111 stopped ↳ Frigate down, cameras 0 fps*; *Dobro offline ↳ U6 offline*). If they do not fit: compact rows, then *“+N problems (k critical)”* which opens the popup.
 
