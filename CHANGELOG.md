@@ -4,6 +4,7 @@
 ### Fixed
 - Sections sizing when HA does not pass the cell height to the card.
 - Milli-degree temperatures shown as °C.
+- Guest / UniFi lists grow into spare height; report summary chips no longer cut.
 ### Added
 - `height`, `width` and `ignore` options.
 

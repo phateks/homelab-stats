@@ -118,6 +118,8 @@ export const shared = css`
   .chip.warn .dot { background: var(--hc-warn); }
   .chip.crit .dot { background: var(--hc-crit); }
   .chip.more .dot { background: var(--hc-sub); }
+  .chips > div:not(.chip) { display: contents; }
+  .chips > div[hidden] { display: none !important; }
   .chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chip-val { margin-left: auto; color: var(--hc-sub); white-space: nowrap; font-size: 11.5px; }
   .chip.warn .chip-val { color: var(--hc-warn); }

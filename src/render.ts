@@ -100,7 +100,12 @@ export function reportSummaryChips(checks: Check[]): TemplateResult[] {
     const items = checks.filter((c) => g.match(c));
     if (!items.length) return html``;
     const bad = items.filter((c) => c.status !== "ok").length;
-    return chipTpl(g.title, bad ? `${bad} ${bad === 1 ? "problemă" : "probleme"}` : `${items.length}/${items.length}`, worst(items));
+    return chipTpl(
+      g.title,
+      bad ? `${bad}` : `${items.length}/${items.length}`,
+      worst(items),
+      `${g.title}: ${bad ? `${bad} ${bad === 1 ? "problemă" : "probleme"}` : "totul ok"}`
+    );
   });
 }
 

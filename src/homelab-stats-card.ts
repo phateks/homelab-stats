@@ -46,6 +46,8 @@ const SPARK_REFRESH_MS = 10 * 60 * 1000;
 const SPARK_POINTS = 48;
 /** Problems shown in the card when it has no fixed height (masonry). */
 const MASONRY_MAX_PROBLEMS = 6;
+/** Chips shown in the guest / UniFi blocks before they grow into spare space. */
+const GROW_BASE = 6;
 /** Default Sections height (rows), same as getGridOptions(). */
 const GRID_DEFAULT_ROWS = 6;
 
@@ -215,8 +217,10 @@ export class HomelabStatsCard extends LitElement {
 
     const fixedHeight = this.applyGridHeight();
 
-    // reset to "everything shown"
+    // reset to "everything shown" (growable blocks start with their first chips)
     blocks.forEach((b) => (b.hidden = false));
+    const growBlocks = blocks.filter((b) => b.classList.contains("grow"));
+    growBlocks.forEach((b) => this.setGrow(b, GROW_BASE));
     probItems.forEach((p) => (p.hidden = false));
     probBlock?.classList.remove("compact-probs");
     for (const a of ["nospark", "nosub", "mini"]) this.removeAttribute(a);
@@ -251,6 +255,20 @@ export class HomelabStatsCard extends LitElement {
       for (const step of steps) {
         if (!over()) break;
         step();
+      }
+      // Space left over: let the visible lists (guests, UniFi) show more chips.
+      for (const b of growBlocks) {
+        if (b.hidden || over()) continue;
+        const total = b.querySelectorAll(".chips > div:not(.grow-more)").length;
+        let n = GROW_BASE;
+        while (n < total) {
+          this.setGrow(b, n + 1);
+          if (over()) {
+            this.setGrow(b, n);
+            break;
+          }
+          n++;
+        }
       }
     } else {
       const want = Math.max(0, this.config.blocks ?? DEFAULTS.blocks);
@@ -306,6 +324,20 @@ export class HomelabStatsCard extends LitElement {
     const h = Math.round(rows * rh + (rows - 1) * gap);
     if (this.style.height !== `${h}px`) this.style.height = `${h}px`;
     return true;
+  }
+
+  /** Show the first `n` chips of a growable block, the rest as "+N". */
+  private setGrow(block: HTMLElement, n: number) {
+    const items = [...block.querySelectorAll(".chips > div:not(.grow-more)")] as HTMLElement[];
+    // when everything but one fits, show it instead of a "+1" chip
+    const shown = items.length - n <= 1 ? items.length : Math.max(0, n - 1);
+    items.forEach((el, i) => (el.hidden = i >= shown));
+    const more = block.querySelector(".grow-more") as HTMLElement | null;
+    if (more) {
+      more.hidden = shown >= items.length;
+      const mn = more.querySelector(".mn");
+      if (mn) mn.textContent = `+${items.length - shown}`;
+    }
   }
 
   private setMoreRow(row: HTMLElement | null, hidden: HTMLElement[]) {
@@ -384,20 +416,18 @@ export class HomelabStatsCard extends LitElement {
     if (m.guests.length) {
       const top = m.guests.slice(0, 5);
       const on = m.guests.filter((g) => g.on).length;
-      out.push(html`<div class="blk" data-k="guests">
+      out.push(html`<div class="blk grow" data-k="guests">
         ${blockHead("mdi:server", "Guest-uri Proxmox", "live", `${on}/${m.guests.length} pornite`, on === m.guests.length ? "ok" : "warn")}
-        <div class="chips">${top.map((g) => guestChip(g))}${m.guests.length > top.length
-          ? chipTpl(`+${m.guests.length - top.length}`, "", "")
-          : nothing}</div>
+        <div class="chips">${m.guests.map((g, i) => html`<div class=${i < GROW_BASE ? "" : "xtra"}>${guestChip(g)}</div>`)}${this.moreChip()}</div>
       </div>`);
     }
-    if (m.unifi.length) {
-      out.push(html`<div class="blk" data-k="unifi">
+    const net = m.unifi.filter(
+      (d) => d.id !== this.config.gateway?.clients && d.id !== this.config.remote?.clients && !isTileGateway(d.id)
+    );
+    if (net.length) {
+      out.push(html`<div class="blk grow" data-k="unifi">
         ${blockHead("mdi:access-point-network", "Rețea UniFi", "live", "clienți")}
-        <div class="chips">${m.unifi
-          .filter((d) => d.id !== this.config.gateway?.clients && d.id !== this.config.remote?.clients && !isTileGateway(d.id))
-          .slice(0, 6)
-          .map((d) => netChip(d))}</div>
+        <div class="chips">${net.map((d, i) => html`<div class=${i < GROW_BASE ? "" : "xtra"}>${netChip(d)}</div>`)}${this.moreChip()}</div>
       </div>`);
     }
     if (r) {
@@ -423,6 +453,11 @@ export class HomelabStatsCard extends LitElement {
       }
     }
     return out;
+  }
+
+  /** "+N" chip; its text is set by layoutPass (no lit bindings inside). */
+  private moreChip(): TemplateResult {
+    return html`<div class="chip more grow-more"><span class="dot"></span><span class="chip-name mn"></span></div>`;
   }
 
   private backupChip(checks: Check[]) {
