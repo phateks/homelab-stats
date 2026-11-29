@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.3] - 2026-11-30
+### Changed
+- Approved updates queue up and run one after another instead of being refused while another update runs.
+- qBittorrent and Jellyfin update without a snapshot (host bind mounts make snapshots impossible).
+- The daily check also runs 5 minutes after the Proxmox host boots.
+### Fixed
+- Card requests that are refused now send a phone notification with the reason.
+- An update whose app version did not change is reported as failed, with the update script's reason.
+- Snapshot failures explain why (e.g. a folder mounted from the host).
+- qBittorrent version read from the static build in /opt/qbittorrent.
+- "Ultimul backup: niciunul" after a busy day: the last vzdump is read from the node's full task history.
+
 ## [1.2.2] - 2026-11-29
 ### Changed
 - Update button only when a new app version exists (on the host: any Proxmox update). OS packages alone show "La zi" with the package count as info; they are installed with the next app update.
