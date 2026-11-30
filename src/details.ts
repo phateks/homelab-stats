@@ -1,6 +1,6 @@
 import { html, nothing, svg, TemplateResult } from "lit";
 import { HomeAssistant } from "custom-card-helpers";
-import { chipLabel, DEFAULTS, GatewayCfg, HomelabCardConfig, Sev } from "./types";
+import { chipLabel, GatewayCfg, HomelabCardConfig, Sev } from "./types";
 import { Model, requestAction, stateLabel } from "./model";
 import { blockHead } from "./render";
 
@@ -124,7 +124,7 @@ function cleanName(h: HomeAssistant, id: string, strip: RegExp): string {
 
 // ---------- internet ----------
 function latencyIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
-  const main = { ...DEFAULTS.internet, ...cfg.internet }.latency;
+  const main = (cfg.internet ?? {}).latency;
   const sib = siblings(h, main).filter((e) => /_wan_latency$/.test(e) && !!h.states[e]);
   const out = sib.length ? sib : [main];
   if (main && !out.includes(main)) out.unshift(main);
@@ -159,7 +159,7 @@ function latencyChart(ids: string[], hist: Record<string, number[]>): TemplateRe
 
 function internetView(c: DetailCtx): TemplateResult {
   const h = c.hass;
-  const inet = { ...DEFAULTS.internet, ...c.config.internet };
+  const inet = (c.config.internet ?? {});
   const ids = latencyIds(h, c.config);
   const wanState = st(h, inet.status)?.state;
   const now = ids.map((id) => num(h, id)).filter((v): v is number => v !== undefined);
@@ -187,7 +187,7 @@ function internetView(c: DetailCtx): TemplateResult {
     ${row("Stare WAN", pill(sevOf(wanState), wanState && OK_STATES.has(wanState) ? "conectat" : stateLabel(wanState ?? "offline")))}
     ${check ? row(`Verificarea de dimineață · ${check.title}`, pill(check.status, `${check.value ?? check.status}`)) : nothing}
     ${now.length === 0 ? html`<div class="muted">Senzorii de latență nu răspund: internetul pare căzut.</div>` : nothing}
-    <div class="muted">Doar date despre legătura la internet. Detaliile routerului sunt la UCG Ultra.</div>
+    <div class="muted">Doar date despre legătura la internet.${c.config.gateway && (c.config.gateway as { show?: boolean }).show !== false ? ` Detaliile routerului sunt la ${c.config.gateway.name ?? "router"}.` : ""}</div>
   `;
 }
 
@@ -240,7 +240,7 @@ let pveSort: "cpu" | "mem" | "disk" | "id" = "cpu";
 
 function proxmoxView(c: DetailCtx): TemplateResult {
   const h = c.hass;
-  const p = { ...DEFAULTS.proxmox, ...c.config.proxmox };
+  const p = (c.config.proxmox ?? {});
   const sib = siblings(h, p.cpu);
   const memGb = num(h, pick(sib, /_memory_usage$/));
   const memMax = num(h, pick(sib, /_max_memory_usage$/));
@@ -268,7 +268,7 @@ function proxmoxView(c: DetailCtx): TemplateResult {
       ${metric("RAM", `${fmt(num(h, p.memory))}%`, memGb !== undefined && memMax ? `${fmt(memGb, 1)} / ${fmt(memMax, 1)} GiB` : "", (num(h, p.memory) ?? 0) >= 90 ? "warn" : "")}
       ${metric("Disk root", du !== undefined && dmax ? `${fmt((du / dmax) * 100)}%` : "—", du !== undefined && dmax ? `${fmt(du)} / ${fmt(dmax)} GiB` : "")}
       ${metric("Uptime", uptime(h, pick(sib, /_uptime$/)), host?.installed ? `PVE ${host.installed}` : "")}
-      ${metric("Ultimul backup", lb ? lb.toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit" }) + " " + lb.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" }) : "—", backupBad ? "cu erori" : "OK", backupBad ? "crit" : "ok")}
+      ${!pick(sib, /_last_backup$/) ? nothing : metric("Ultimul backup", lb ? lb.toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit" }) + " " + lb.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" }) : "—", backupBad ? "cu erori" : "OK", backupBad ? "crit" : "ok")}
     </div>
     ${blockHead("mdi:server", "Guest-uri", "live", `${on}/${rows.length} pornite`, on === rows.length ? "ok" : "warn")}
     <div class="gtable">
@@ -375,6 +375,7 @@ function fwBar(c: DetailCtx, sib: string[]): TemplateResult {
   const updating = !!upd?.attributes.in_progress;
   const restartId = pick(sib, /^button\..+_restart$/);
   const pressed = (id?: string) => !!id && c.pressed.has(id);
+  if (!updId && !restartId) return html``;
   return html`<div class="fw">
       <span>${installed ? `Firmware ${installed}` : "Firmware necunoscut"}</span>
       ${updating || pressed(updId)
@@ -491,11 +492,15 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
     ${tabBar}
     ${fwBar(c, sib)}
     <div class="dgrid">
-      ${metric("Stare", state && OK_STATES.has(state) ? "Online" : stateLabel(state ?? "offline"), `uptime ${uptime(h, pick(sib, /_uptime$/))}`, sevOf(state))}
-      ${metric("CPU", `${fmt(num(h, g.cpu))}%`)}
-      ${metric("RAM", `${fmt(num(h, pick(sib, /_memory_utilization$/)))}%`)}
-      ${metric("Temp CPU", t === undefined ? "—" : `${fmt(t)} °C`, "", t !== undefined && t >= 85 ? "warn" : "")}
-      ${metric("Clienți", fmt(num(h, g.clients)))}
+      ${g.status && h.states[g.status]
+        ? metric("Stare", state && OK_STATES.has(state) ? "Online" : stateLabel(state ?? "offline"), `uptime ${uptime(h, pick(sib, /_uptime$/))}`, sevOf(state))
+        : pick(sib, /_uptime$/)
+        ? metric("Uptime", uptime(h, pick(sib, /_uptime$/)))
+        : nothing}
+      ${num(h, g.cpu) !== undefined ? metric("CPU", `${fmt(num(h, g.cpu))}%`) : nothing}
+      ${num(h, pick(sib, /_memory_utilization$/)) !== undefined ? metric("RAM", `${fmt(num(h, pick(sib, /_memory_utilization$/)))}%`) : nothing}
+      ${t !== undefined ? metric("Temp CPU", `${fmt(t)} °C`, "", t >= 85 ? "warn" : "") : nothing}
+      ${num(h, g.clients) !== undefined ? metric("Clienți", fmt(num(h, g.clients))) : nothing}
     </div>
     <div class="dcols">
     ${lat.length
@@ -521,22 +526,24 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
 export function detailView(v: DetailView, c: DetailCtx): TemplateResult {
   if (v === "internet") return internetView(c);
   if (v === "proxmox") return proxmoxView(c);
-  if (v === "gateway") return gatewayView({ ...c, view: v, title: c.title || "UCG Ultra" }, { ...DEFAULTS.gateway, ...c.config.gateway }, false);
-  return gatewayView({ ...c, view: v, title: c.title || "Gateway" }, { ...DEFAULTS.remote, ...c.config.remote }, true);
+  if (v === "gateway") return gatewayView({ ...c, view: v, title: c.title || "UCG Ultra" }, (c.config.gateway ?? {}), false);
+  return gatewayView({ ...c, view: v, title: c.title || "Gateway" }, (c.config.remote ?? {}), true);
 }
 
 /** Subtitle under the window title. */
 export function detailSub(v: DetailView, c: { hass: HomeAssistant; config: HomelabCardConfig; model: Model }): string {
   if (v === "proxmox") {
     const host = c.model.report?.updates.find((u) => u.id === "host");
-    const p = { ...DEFAULTS.proxmox, ...c.config.proxmox };
+    const p = (c.config.proxmox ?? {});
     const up = uptime(c.hass, pick(siblings(c.hass, p.cpu), /_uptime$/));
     return [host?.installed ? `PVE ${host.installed}` : "", up !== "—" ? `uptime ${up}` : "", host?.note ?? ""].filter(Boolean).join(" · ");
   }
   if (v === "gateway" || v === "remote") {
-    const g = v === "gateway" ? { ...DEFAULTS.gateway, ...c.config.gateway } : { ...DEFAULTS.remote, ...c.config.remote };
+    const g = v === "gateway" ? (c.config.gateway ?? {}) : (c.config.remote ?? {});
     const s = c.hass.states[g.status ?? ""]?.state;
-    return `${s && OK_STATES.has(s) ? "online" : stateLabel(s ?? "offline")} · uptime ${uptime(c.hass, pick(siblings(c.hass, g.clients), /_uptime$/))}`;
+    const up = uptime(c.hass, pick(siblings(c.hass, g.clients ?? g.cpu), /_uptime$/));
+    const st = !g.status || !c.hass.states[g.status] ? "" : s && OK_STATES.has(s) ? "online" : stateLabel(s ?? "offline");
+    return [st, up !== "—" ? `uptime ${up}` : ""].filter(Boolean).join(" · ") || (c.model.tiles.find((x) => x.key === v)?.sub ?? "");
   }
   return c.model.tiles.find((x) => x.key === v)?.sub ?? "";
 }

@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.3.0] - 2026-11-30
+### Added
+- Auto-detection for other setups: the Proxmox VE node (any name), UniFi gateways (busiest = main, next = second site) and WAN latency from the gateway or the Ping integration. For each tile field the card uses the config value, then the built-in default if it exists, then what it finds.
+- `show: true/false` per tile; a tile with none of its entities in HA is hidden automatically.
+- Visual editor shows the entities the card really uses and saves only what you change.
+- README: "Using it with your own setup".
+### Changed
+- Without the homelab-check scripts the card no longer warns about a missing report; the header says "date live".
+- Router windows show only what the device exposes (no empty state, RAM or firmware rows for non-UniFi routers).
+- The Proxmox node is never listed as a guest, whatever its name.
+
 ## [1.2.6] - 2026-11-30
 ### Added
 - UCG Ultra and Dobro windows have a tab per UniFi device on the site (gateway, switches, access points). A switch or access point shows state, uptime, firmware with Update, restart, CPU/RAM when available, clients, PoE power per port with power cycle, PoE total, port speeds (when enabled in HA) and an LED toggle.

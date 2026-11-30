@@ -24,6 +24,7 @@ import {
 import "./dialog";
 import type { HomelabStatsDialog, DialogTab } from "./dialog";
 import type { DetailView } from "./details";
+import { resolveConfig, ResolvedConfig } from "./resolve";
 
 /* eslint-disable no-console */
 console.info(
@@ -134,17 +135,22 @@ export class HomelabStatsCard extends LitElement {
     cancelAnimationFrame(this.raf);
   }
 
+  /** Config with defaults and auto-detected entities filled in (cached per registry). */
+  private get rc(): ResolvedConfig {
+    return resolveConfig(this.hass, this.config);
+  }
+
   protected shouldUpdate(changed: PropertyValues): boolean {
     if (changed.has("config") || changed.has("sparks") || changed.has("sent") || changed.has("requested")) return true;
     const old = changed.get("hass") as HomeAssistant | undefined;
     if (!old || !this.config) return true;
     if (old.themes !== this.hass.themes) return true;
-    const watched = new ModelBuilder(this.hass, this.config).watched();
+    const watched = new ModelBuilder(this.hass, this.rc).watched();
     return watched.some((id) => old.states[id] !== this.hass.states[id]);
   }
 
   protected willUpdate(): void {
-    if (this.hass && this.config) this.model = new ModelBuilder(this.hass, this.config).build();
+    if (this.hass && this.config) this.model = new ModelBuilder(this.hass, this.rc).build();
     const ids = new Set((this.model?.pending ?? []).map((p) => p.id));
     if (Object.keys(this.sent).some((k) => !ids.has(k))) {
       this.sent = Object.fromEntries(Object.entries(this.sent).filter(([k]) => ids.has(k)));
@@ -433,7 +439,7 @@ export class HomelabStatsCard extends LitElement {
     }
     this.dialog.hass = this.hass;
     this.dialog.model = this.model;
-    this.dialog.config = this.config;
+    this.dialog.config = this.rc;
     this.dialog.tab = tab;
     this.dialog.view = view;
     this.dialog.light = this.hasAttribute("light");
@@ -450,8 +456,10 @@ export class HomelabStatsCard extends LitElement {
           <div class="title-icon"><ha-icon icon="mdi:server-network"></ha-icon></div>
           <div class="title-col">
             <span class="title-text">${m.title}</span>
-            <span class="title-sub ${!r || m.reportWhen.stale ? "stale" : ""}"
-              >${r ? (() => { const v = reportVerdict(r); return html`${v.name}: <span class="vd ${v.sev}">${v.short}</span> · ${m.reportWhen.text}`; })() : "fără raport zilnic"}</span
+            <span class="title-sub ${(!r && this.hass.states[this.config.entity || DEFAULTS.entity]) || (r && m.reportWhen.stale) ? "stale" : ""}"
+              >${r
+                ? (() => { const v = reportVerdict(r); return html`${v.name}: <span class="vd ${v.sev}">${v.short}</span> · ${m.reportWhen.text}`; })()
+                : this.hass.states[this.config.entity || DEFAULTS.entity] ? "fără raport zilnic" : "date live"}</span
             >
           </div>
           ${this.renderBadge(m)}
@@ -505,7 +513,7 @@ export class HomelabStatsCard extends LitElement {
       </div>`);
     }
     const net = m.unifi.filter(
-      (d) => d.id !== this.config.gateway?.clients && d.id !== this.config.remote?.clients && !isTileGateway(d.id)
+      (d) => d.id !== this.rc.gateway.clients && d.id !== this.rc.remote.clients
     );
     if (net.length) {
       out.push(html`<div class="blk grow" data-k="unifi">
@@ -581,11 +589,6 @@ function cssLen(v: number | string | undefined): string | undefined {
   if (v === undefined || v === null || v === "") return undefined;
   if (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v).trim())) return `${Number(v)}px`;
   return String(v).trim();
-}
-
-/** The two gateways already have their own tiles. */
-function isTileGateway(id: string): boolean {
-  return id === DEFAULTS.gateway.clients || id === DEFAULTS.remote.clients;
 }
 
 function downsample(vals: number[], n: number): number[] {

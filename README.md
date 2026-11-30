@@ -64,6 +64,23 @@ A pending action also shows at the top of the card itself, with the same buttons
 
 Every problem and section is tagged **LIVE** (from HA entities, now) or **08:00** (from the daily report).
 
+## Using it with your own setup
+
+The card has two halves with different sources.
+
+**Live part: from your Home Assistant integrations.** The four tiles, their windows and the guest and UniFi blocks only read entities. For every tile field the card uses, in order: what you set in the config, the built-in default if that entity exists, or what it finds on its own:
+
+| Tile | Found automatically | Otherwise |
+|---|---|---|
+| Proxmox | the node of the [Proxmox VE](https://github.com/dougiteixeira/proxmoxve) integration (any node name); all its VMs and containers | pick CPU, RAM and status entities |
+| Internet | the WAN latency sensors of a UniFi gateway, or the [Ping](https://www.home-assistant.io/integrations/ping/) integration | any latency (ms) and status entity |
+| Router / gateway | the busiest UniFi gateway (UCG, UDM, UXG, Gateway Lite…) | any router with entities in HA (MikroTik, OPNsense, Fritz!Box…): pick temperature, CPU, clients, status |
+| Second router / site | a second UniFi gateway | same as above, or leave it out |
+
+A tile with none of its entities in Home Assistant is hidden; `show: true/false` forces it. The windows show what each device exposes: firmware updates, restart buttons, ports, PoE and LEDs appear when the device has those entities. The per-device tabs, WiFi networks and the *UniFi network* block are UniFi-only.
+
+**Daily report, actions and updates: from scripts on the Proxmox host.** The morning check, the *Problems and report*, *Actions* and *History* tabs, updates with approval and the agy analysis come from `scripts/` installed on the Proxmox host, which publish over MQTT (see below). Without them the live part works as usual; the header says *date live* and the report tabs stay empty. The scripts are still written for the author's homelab (container ids, Frigate address, update list) and need editing before use elsewhere.
+
 ## Data sources
 
 | Source | What |
@@ -170,10 +187,12 @@ entity: sensor.homelab_check_homelab_status
 #   - sensor.u6_plus_clients
 # stale_hours: 26      # report older than this = "stale"
 # theme: auto          # auto | dark | light
+# Tiles: leave them out and the card finds the entities itself (see "Using it with your own setup").
 # internet: { latency: sensor.ucg_phat_cloudflare_wan_latency, status: sensor.ucg_phat_state }
 # proxmox:  { cpu: sensor.proxmox_cpu_usage, memory: sensor.proxmox_memory_usage_percentage, status: binary_sensor.proxmox_status }
 # gateway:  { name: UCG Ultra, temp: ..., cpu: ..., clients: ..., status: ... }
 # remote:   { name: Dobro, temp: ..., cpu: ..., clients: ..., status: ... }
+# remote:   { show: false }   # hide a tile (each of the four takes `show`)
 # guests: auto         # or a list of Proxmox VE *_status binary_sensors
 # unifi: auto          # or a list of UniFi *_clients sensors
 ```

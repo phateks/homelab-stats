@@ -96,9 +96,10 @@ export interface AgyResult {
   duration_s?: number;
 }
 
-export interface InternetCfg { latency?: string; status?: string }
-export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string }
-export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string }
+/** `show`: force a tile on or off. Unset: shown when at least one of its entities exists. */
+export interface InternetCfg { latency?: string; status?: string; show?: boolean }
+export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string; show?: boolean }
+export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string; show?: boolean }
 
 export interface HomelabCardConfig {
   type: string;
@@ -131,7 +132,10 @@ export interface HomelabCardConfig {
   width?: number | string;
 }
 
-/** Defaults match Vlad's setup (UniFi + Proxmox VE integrations). */
+/**
+ * Built-in defaults (the author's setup). An entity default is used only when it exists in
+ * Home Assistant; otherwise the card finds the entities itself (see resolve.ts).
+ */
 export const DEFAULTS = {
   title: "Homelab",
   entity: "sensor.homelab_check_homelab_status",

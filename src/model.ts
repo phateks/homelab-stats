@@ -7,7 +7,9 @@ import {
   DEFAULTS,
   GatewayCfg,
   HomelabCardConfig,
+  InternetCfg,
   PendingAction,
+  ProxmoxCfg,
   Report,
   Sev,
   SEV_RANK,
@@ -104,10 +106,11 @@ export class ModelBuilder {
     return t !== undefined && Math.abs(t) > 200 ? t / 1000 : t;
   }
 
-  get internet() { return { ...DEFAULTS.internet, ...this.config.internet }; }
-  get proxmox() { return { ...DEFAULTS.proxmox, ...this.config.proxmox }; }
-  get gateway(): GatewayCfg { return { ...DEFAULTS.gateway, ...this.config.gateway }; }
-  get remote(): GatewayCfg { return { ...DEFAULTS.remote, ...this.config.remote }; }
+  // The config is already resolved (resolve.ts): explicit values, existing defaults or auto-detected.
+  get internet(): InternetCfg { return this.config.internet ?? {}; }
+  get proxmox(): ProxmoxCfg { return this.config.proxmox ?? {}; }
+  get gateway(): GatewayCfg { return this.config.gateway ?? {}; }
+  get remote(): GatewayCfg { return this.config.remote ?? {}; }
 
   /** Entity ids whose change should re-render the card. */
   watched(): string[] {
@@ -132,10 +135,20 @@ export class ModelBuilder {
     return this.platformIds("proxmoxve").filter(
       (id) =>
         /^binary_sensor\..+_status$/.test(id) &&
-        !/^binary_sensor\.proxmox_(backup_)?status$/.test(id) &&
+        !/_backup_status$/.test(id) &&
+        id !== this.proxmox.status &&
+        !this.isNode(id) &&
         !!this.hass.states[cpuIdFor(id)] &&
         !NO_VALUE.has(this.hass.states[id]?.state ?? "")
     );
+  }
+
+  /** Proxmox VE node entities (the host itself, not a guest). */
+  private isNode(id: string): boolean {
+    const ents = (this.hass as unknown as { entities?: Record<string, { device_id?: string }> }).entities ?? {};
+    const devs = (this.hass as unknown as { devices?: Record<string, { identifiers?: [string, string][] }> }).devices ?? {};
+    const dev = ents[id]?.device_id;
+    return !!dev && (devs[dev]?.identifiers ?? []).some(([d, x]) => d === "proxmoxve" && /_node_/.test(x));
   }
 
   guests(): Guest[] {
@@ -292,7 +305,7 @@ export class ModelBuilder {
       },
       this.gatewayTile("gateway", this.gateway, "mdi:router-network"),
       this.gatewayTile("remote", this.remote, "mdi:office-building-marker-outline"),
-    ];
+    ].filter((t) => (this.config as unknown as Record<string, { show?: boolean } | undefined>)[t.key]?.show !== false);
   }
 
   private gatewayTile(key: string, g: GatewayCfg, icon: string): Tile {
@@ -313,7 +326,7 @@ export class ModelBuilder {
         icon,
         value: sev === "ok" ? "Online" : sev === "warn" && s ? stateLabel(s) : "Offline",
         valueClass: sev === "ok" ? "good" : sev === "warn" ? "" : "bad",
-        sub: sev === "crit" ? [this.since(g.status), "nu răspunde"].filter(Boolean).join(" · ") : parts.join(" · ") || "Site Magic",
+        sub: sev === "crit" ? [this.since(g.status), "nu răspunde"].filter(Boolean).join(" · ") : parts.join(" · ") || "online",
         status: sev,
         spark: g.clients,
       };
@@ -399,7 +412,9 @@ export class ModelBuilder {
     const problems = [...live, ...fromReport].sort(
       (a, b) => SEV_RANK[b.status] - SEV_RANK[a.status]
     );
-    if (!report || reportWhen.stale) {
+    // No report sensor at all = the Proxmox scripts are not installed: not a problem, just no report.
+    const reportInstalled = !!this.hass.states[this.config.entity || DEFAULTS.entity];
+    if (reportInstalled && (!report || reportWhen.stale)) {
       problems.push({
         id: "report_stale",
         title: report ? "Raportul zilnic nu s-a actualizat" : "Lipsește raportul zilnic",
