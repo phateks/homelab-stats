@@ -34,8 +34,27 @@
               entity_id: sensor.homelab_check_homelab_status
               state: ok
           sequence:
-            - action: notify.mobile_app_vlads_iphone
-              data:
-                message: clear_notification
-                data:
-                  tag: homelab_check
+            # verificarea de dimineata (07-09): "a trecut"; alte verificari (dupa actiuni/boot): sterge notificarea
+            - if:
+                - condition: template
+                  value_template: >-
+                    {% set t = as_datetime(state_attr('sensor.homelab_check_homelab_status','ts')) %}
+                    {{ t is not none and 7 <= t.hour <= 9 }}
+              then:
+                - action: notify.mobile_app_vlads_iphone
+                  data:
+                    title: "Homelab: verificarea de dimineață a trecut ✓"
+                    message: >-
+                      {% set n = (state_attr('sensor.homelab_check_homelab_status','checks') or [])|length %}
+                      {{ 'Toate cele ' ~ n ~ ' verificări sunt ok.' if n else 'Nicio problemă.' }}
+                    data:
+                      tag: homelab_check
+                      group: homelab
+                      push:
+                        interruption-level: passive
+              else:
+                - action: notify.mobile_app_vlads_iphone
+                  data:
+                    message: clear_notification
+                    data:
+                      tag: homelab_check

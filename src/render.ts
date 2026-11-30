@@ -1,5 +1,5 @@
 import { html, nothing, svg, TemplateResult } from "lit";
-import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, isActionable, PendingAction, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
+import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, isActionable, PendingAction, Report, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
 import { actionLabel, Guest, NetDevice, shortVer, shortWhen, Tile, stateLabel } from "./model";
 
 /** Shared pieces used by both the card and the details dialog. */
@@ -258,4 +258,35 @@ export function updatesSummary(list: UpdateItem[]): string {
   const n = list.filter(isActionable).length;
   if (!n) return "totul la zi";
   return `${n} cu update`;
+}
+
+/** Verdictul raportului zilnic: "Verificarea de dimineață: trecută" / "... : 2 probleme". */
+export interface Verdict { name: string; short: string; text: string; sev: Sev }
+export function reportVerdict(r: Report): Verdict {
+  const h = r.ts ? new Date(r.ts).getHours() : 8;
+  const name = h >= 7 && h <= 9 ? "Verificarea de dimineață" : "Ultima verificare";
+  const bad = (r.problems ?? []).filter((p) => p.status !== "ok");
+  if (!bad.length) {
+    const n = r.checks?.length ?? 0;
+    return { name, short: "trecută", text: n ? `toate cele ${n} verificări sunt ok` : "nicio problemă", sev: "ok" };
+  }
+  const nc = bad.filter((p) => p.status === "crit").length;
+  return {
+    name,
+    short: `${bad.length} ${bad.length === 1 ? "problemă" : "probleme"}`,
+    text: bad.map((p) => p.title).join(", ") + (nc ? ` (${nc} ${nc === 1 ? "critică" : "critice"})` : ""),
+    sev: worst(bad),
+  };
+}
+
+export function verdictTpl(v: Verdict, when: string, liveNote?: string): TemplateResult {
+  const icon = v.sev === "ok" ? "mdi:check-decagram" : v.sev === "crit" ? "mdi:alert-octagon" : "mdi:alert";
+  return html`<div class="verdict ${v.sev}">
+    <ha-icon icon=${icon}></ha-icon>
+    <div class="v-txt">
+      <b>${v.name}: ${v.short}</b>
+      <span>${v.text} · ${when}</span>
+      ${liveNote ? html`<span class="v-live">${liveNote}</span>` : nothing}
+    </div>
+  </div>`;
 }

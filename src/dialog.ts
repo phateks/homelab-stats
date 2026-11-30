@@ -4,7 +4,7 @@ import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { agyTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { isActionable, worst } from "./types";
 
 export type DialogTab = "live" | "problems" | "history" | "actions";
@@ -182,10 +182,13 @@ export class HomelabStatsDialog extends LitElement {
 
   private problems(m: Model): TemplateResult {
     const r = m.report;
+    const live = m.problems.filter((p) => p.source === "live");
+    const liveNote = live.length ? `Separat, acum: ${live.map((p) => `${p.title} ${p.value ?? ""}`.trim()).join(", ")}` : "";
     return html`
+      ${r ? verdictTpl(reportVerdict(r), m.reportWhen.text, liveNote) : nothing}
       ${m.problems.length
         ? html`<div class="probs">${m.problems.map((p) => problemTpl(p))}</div>`
-        : html`<div class="empty">Nicio problemă acum și nici în raportul de azi.</div>`}
+        : r ? nothing : html`<div class="empty">Nicio problemă acum.</div>`}
       ${r
         ? html`<div class="cols">
             ${REPORT_GROUPS.map((g) => {
@@ -271,7 +274,8 @@ export class HomelabStatsDialog extends LitElement {
       ${a
         ? html`<div>
             ${blockHead("mdi:robot-outline", "Ultima analiză agy", "", shortWhen(a.ts), a.status === "ok" ? "" : "warn")}
-            ${agyTpl(a)}
+            ${agyOld(a, m) ? html`<div class="muted">Făcută înaintea ultimei verificări (${m.reportWhen.text}); poate fi depășită.</div>` : nothing}
+            <div class=${agyOld(a, m) ? "agy old" : ""}>${agyTpl(a)}</div>
           </div>`
         : nothing}
       <div>
@@ -305,4 +309,10 @@ declare global {
   interface HTMLElementTagNameMap {
     "homelab-stats-dialog": HomelabStatsDialog;
   }
+}
+
+function agyOld(a: { ts?: string }, m: Model): boolean {
+  const ra = a.ts ? Date.parse(a.ts) : NaN;
+  const rr = m.report?.ts ? Date.parse(m.report.ts) : NaN;
+  return !isNaN(ra) && !isNaN(rr) && ra < rr;
 }

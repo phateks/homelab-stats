@@ -77,6 +77,16 @@ export const shared = css`
 
   /* problems */
   .probs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .verdict { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--vc) 45%, transparent); background: color-mix(in srgb, var(--vc) 12%, transparent); --vc: var(--hc-ok); }
+  .verdict.warn { --vc: var(--hc-warn); }
+  .verdict.crit { --vc: var(--hc-crit); }
+  .verdict ha-icon { color: var(--vc); --mdc-icon-size: 22px; flex: none; }
+  .verdict .v-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .verdict b { font-size: 14px; }
+  .verdict span { font-size: 12.5px; opacity: .8; }
+  .verdict .v-live { opacity: 1; color: var(--hc-warn); }
+  .agy.old { opacity: .6; }
   .prob {
     display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1px 9px; align-items: center;
     padding: 7px 10px; border-radius: 11px;

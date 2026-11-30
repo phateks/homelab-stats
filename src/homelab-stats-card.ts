@@ -19,6 +19,7 @@ import {
   storageBars,
   streak,
   tileTpl,
+  reportVerdict,
 } from "./render";
 import "./dialog";
 import type { HomelabStatsDialog, DialogTab } from "./dialog";
@@ -506,7 +507,7 @@ export class HomelabStatsCard extends LitElement {
     }
     if (r) {
       out.push(html`<div class="blk" data-k="report">
-        ${blockHead("mdi:clipboard-check-outline", "Verificare zilnică", "08:00", m.reportWhen.text)}
+        ${(() => { const v = reportVerdict(r); return blockHead(v.sev === "ok" ? "mdi:check-decagram" : "mdi:clipboard-alert-outline", v.name, "", `${v.short} · ${m.reportWhen.text}`, v.sev); })()}
         <div class="chips">${reportSummaryChips(r.checks)}${this.backupChip(r.checks)}</div>
       </div>`);
       const upd = r.updates.filter(isActionable);
