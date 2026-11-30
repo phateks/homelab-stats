@@ -1,6 +1,6 @@
 {
   "name": "homelab-stats-card",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Compact Home Assistant card for homelab health: Proxmox guests, host, storage, network and services, from a daily health-check report.",
   "type": "module",
   "main": "homelab-stats-card.js",
