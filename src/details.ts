@@ -25,7 +25,8 @@ const NO_VALUE = new Set(["unavailable", "unknown", ""]);
 const OK_STATES = new Set(["connected", "online", "on"]);
 
 type Reg = Record<string, { device_id?: string; platform?: string; hidden?: boolean }>;
-type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string }>;
+type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string; model?: string }>;
+const isWlan = (d?: { model?: string }) => /wlan/i.test(d?.model ?? "");
 
 /** Everything a detail view needs, plus the actions it can trigger. */
 export interface DetailCtx {
@@ -305,18 +306,21 @@ function ssidsOf(h: HomeAssistant, gwEntity?: string): { id: string; name: strin
   const dev = gwEntity ? r[gwEntity]?.device_id : undefined;
   const entries = new Set(dev ? d[dev]?.config_entries ?? [] : []);
   if (!entries.size) return [];
-  return Object.keys(r)
-    .filter((id) => r[id].platform === "unifi" && /^sensor\.[^.]+$/.test(id) && !!h.states[`image.${id.slice(7)}_qr_code`])
-    .filter((id) => {
-      const dv = r[id].device_id;
-      return !dv || (d[dv]?.config_entries ?? []).some((e) => entries.has(e));
-    })
-    .map((id) => ({
-      id,
-      name: cleanName(h, id, /$^/),
-      clients: num(h, id),
-      on: st(h, `switch.${id.slice(7)}`)?.state !== "off",
-    }));
+  // One row per WLAN; UniFi sometimes leaves an old, unavailable duplicate device behind.
+  const byName = new Map<string, { id: string; name: string; clients?: number; on: boolean; live: boolean }>();
+  for (const [devId, dv] of Object.entries(d)) {
+    if (!isWlan(dv) || !(dv.config_entries ?? []).some((e) => entries.has(e))) continue;
+    const ents = Object.keys(r).filter((e) => r[e].device_id === devId);
+    const sensor = ents.find((e) => e.startsWith("sensor."));
+    if (!sensor) continue;
+    const sw = ents.find((e) => e.startsWith("switch."));
+    const name = dv.name_by_user ?? dv.name ?? sensor;
+    const live = !!h.states[sensor] && !NO_VALUE.has(h.states[sensor].state);
+    const item = { id: sensor, name, clients: num(h, sensor), on: st(h, sw)?.state !== "off", live };
+    const prev = byName.get(name.toLowerCase());
+    if (!prev || (!prev.live && live)) byName.set(name.toLowerCase(), item);
+  }
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 interface SiteDev { id: string; name: string; state?: string; clients?: number; upd?: string }
@@ -329,7 +333,10 @@ function siteDevicesOf(h: HomeAssistant, gwClients?: string): SiteDev[] {
   if (!entries.size) return [];
   return Object.keys(r)
     .filter((id) => r[id].platform === "unifi" && /^sensor\..+_clients$/.test(id) && r[id].device_id !== dev)
-    .filter((id) => (d[r[id].device_id ?? ""]?.config_entries ?? []).some((e) => entries.has(e)))
+    .filter((id) => {
+      const dv = d[r[id].device_id ?? ""];
+      return !isWlan(dv) && (dv?.config_entries ?? []).some((e) => entries.has(e));
+    })
     .map((id) => {
       const sib = siblings(h, id);
       const upd = pick(sib, /^update\./);
@@ -402,7 +409,7 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
       : nothing}
     ${ssids.length
       ? html`<div class="dsec">${blockHead("mdi:wifi", "Rețele WiFi", "live", "")}
-          ${ssids.map((s) => row(s.name, s.on ? `${fmt(s.clients)} ${s.clients === 1 ? "client" : "clienți"}` : html`<span class="muted">oprită</span>`))}</div>`
+          ${ssids.map((s) => row(s.name, !s.on ? html`<span class="muted">oprită</span>` : s.clients === undefined ? html`<span class="muted">indisponibil</span>` : `${fmt(s.clients)} ${s.clients === 1 ? "client" : "clienți"}`))}</div>`
       : nothing}
     ${others.length
       ? html`<div class="dsec">${blockHead("mdi:access-point-network", "Dispozitive pe site", "live", "")}
@@ -410,7 +417,7 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
             const sev = sevOf(d.state);
             return row(
               html`${d.name}${d.upd === "on" ? html` <span class="pill warn">update</span>` : nothing}`,
-              pill(sev, sev === "ok" ? `online · ${fmt(d.clients)} clienți` : stateLabel(d.state ?? "offline"))
+              pill(sev, sev === "ok" ? `online · ${fmt(d.clients)} ${d.clients === 1 ? "client" : "clienți"}` : stateLabel(d.state ?? "offline"))
             );
           })}</div>`
       : nothing}
