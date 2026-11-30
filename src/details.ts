@@ -44,7 +44,7 @@ export interface DetailCtx {
   /** Name of the gateway, for its tab. */
   title?: string;
   onRequest: (action: string, arg: string) => void;
-  onPress: (entity: string, domain: "button" | "update" | "light") => void;
+  onPress: (entity: string, domain: "button" | "update" | "light" | "switch") => void;
 }
 
 // ---------- entity helpers ----------
@@ -397,6 +397,9 @@ function fwBar(c: DetailCtx, sib: string[]): TemplateResult {
     </div>`;
 }
 
+/** The PoE port whose popup is open (entity id of its power sensor). */
+let portPopup = "";
+
 /** A UniFi switch or access point: state, firmware, PoE ports, LED. */
 function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
   const h = c.hass;
@@ -413,15 +416,37 @@ function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
     .map((e, i) => {
       const sfx = e.match(/_poe_power(_\d+)?$/)?.[1] ?? "";
       const stem = e.slice(7).replace(/_poe_power(_\d+)?$/, "");
-      return { id: e, n: i + 1, w: num(h, e), cycle: sib.find((x) => x === `button.${stem}_power_cycle${sfx}`) };
+      const has = (id: string) => (sib.includes(id) ? id : undefined);
+      const poeSw = has(`switch.${stem}_poe${sfx}`);
+      const portSw = has(`switch.${stem}${sfx}`);
+      return {
+        id: e,
+        n: i + 1,
+        w: num(h, e),
+        cycle: has(`button.${stem}_power_cycle${sfx}`),
+        poeSw,
+        portSw,
+        speed: has(`sensor.${stem}_link_speed${sfx}`),
+        poeOn: poeSw ? st(h, poeSw)?.state !== "off" : true,
+        portOn: portSw ? st(h, portSw)?.state !== "off" : true,
+      };
     });
+  const poeSpeedIds = new Set(poe.map((p) => p.speed).filter(Boolean));
   const speeds = sib
-    .filter((e) => /^sensor\..+_link_speed(_\d+)?$/.test(e) && !/poe_in/.test(e) && !!h.states[e])
+    .filter((e) => /^sensor\..+_link_speed(_\d+)?$/.test(e) && !/poe_in/.test(e) && !!h.states[e] && !poeSpeedIds.has(e))
     .sort((a, b) => suffix(a) - suffix(b));
+  const spd = (id?: string) => {
+    const v = num(h, id);
+    return v === undefined ? "—" : !v ? "neconectat" : v >= 1000 ? `${fmt(v / 1000, v % 1000 ? 1 : 0)} Gbps` : `${fmt(v)} Mbps`;
+  };
   const led = pick(sib, /^light\..+_led$/);
   const ledOn = st(h, led)?.state === "on";
-  const total = poe.reduce((a, p) => a + (p.w ?? 0), 0);
-  const active = poe.filter((p) => (p.w ?? 0) > 0.05).length;
+  const live = (p: (typeof poe)[number]) => p.poeOn && p.portOn;
+  const total = poe.reduce((a, p) => a + (live(p) ? p.w ?? 0 : 0), 0);
+  const active = poe.filter((p) => live(p) && (p.w ?? 0) > 0.05).length;
+  const open = poe.find((p) => p.id === portPopup);
+  const dId = reg(h)[clientsId]?.device_id;
+  const devName = (dId ? devs(h)[dId]?.name_by_user ?? devs(h)[dId]?.name : undefined) ?? "";
   const sev = sevOf(state);
   const pressed = (id?: string) => !!id && c.pressed.has(id);
   return html`
@@ -435,11 +460,13 @@ function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
       ${poe.length ? metric("PoE total", `${fmt(total, 1)} W`, `${active} / ${poe.length} porturi active`) : nothing}
     </div>
     ${poe.length
-      ? html`${blockHead("mdi:flash", "Porturi PoE", "live", "putere · power cycle")}
+      ? html`${blockHead("mdi:flash", "Porturi PoE", "live", "apasă pe un port")}
           <div class="poe">${poe.map(
-            (p) => html`<div class="pp ${(p.w ?? 0) > 0.05 ? "on" : ""}">
-              <span><b>Port ${p.n}</b> <span class="muted">${p.w === undefined ? "—" : `${fmt(p.w, 1)} W`}</span></span>
-              ${p.cycle
+            (p) => html`<div class="pp ${live(p) && (p.w ?? 0) > 0.05 ? "on" : ""}" role="button" tabindex="0"
+              @click=${(e: Event) => { e.stopPropagation(); portPopup = p.id; c.onExpand(c.expanded); }}>
+              <span class="pp-l"><b>Port ${p.n}</b> <span class="muted">${live(p) && p.w !== undefined ? `${fmt(p.w, 1)} W` : "—"}</span>
+                ${!p.portOn ? html`<span class="pill crit">port oprit</span>` : !p.poeOn ? html`<span class="pill">PoE oprit</span>` : nothing}</span>
+              ${p.cycle && live(p)
                 ? pressed(p.cycle)
                   ? html`<span class="pill warn">reset…</span>`
                   : html`<button class="icon-btn sm" title="Power cycle port ${p.n}" aria-label="Power cycle port ${p.n}"
@@ -447,7 +474,37 @@ function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
                 : nothing}
             </div>`
           )}</div>
-          ${speeds.length
+          ${open
+            ? html`<div class="pop-ov" @click=${(e: Event) => { e.stopPropagation(); portPopup = ""; c.onExpand(c.expanded); }}>
+                <div class="pop" role="dialog" aria-label="Port ${open.n}" @click=${(e: Event) => e.stopPropagation()}>
+                  <div class="pop-h">
+                    <div><b>Port ${open.n}</b><span class="muted">${devName}</span></div>
+                    <button class="icon-btn sm" aria-label="Închide" @click=${(e: Event) => { e.stopPropagation(); portPopup = ""; c.onExpand(c.expanded); }}>
+                      <ha-icon icon="mdi:close"></ha-icon></button>
+                  </div>
+                  <div class="dgrid">
+                    ${metric("Consum", live(open) && open.w !== undefined ? `${fmt(open.w, 1)} W` : "—")}
+                    ${metric("Viteză", open.speed ? spd(open.speed) : "—", open.speed ? "" : "senzor indisponibil")}
+                  </div>
+                  ${open.poeSw
+                    ? html`<div class="pop-r"><span>PoE (alimentare)<small>alimentează dispozitivul din port</small></span>
+                        <ha-switch .checked=${open.poeOn} @change=${(e: Event) => { e.stopPropagation(); c.onPress(open.poeSw!, "switch"); }}></ha-switch></div>`
+                    : nothing}
+                  ${open.portSw
+                    ? html`<div class="pop-r"><span>Port activ<small>oprit = fără date și fără PoE</small></span>
+                        <ha-switch .checked=${open.portOn} @change=${(e: Event) => { e.stopPropagation(); c.onPress(open.portSw!, "switch"); }}></ha-switch></div>`
+                    : nothing}
+                  ${open.cycle
+                    ? html`<div class="pop-r"><span>Power cycle<small>taie alimentarea câteva secunde</small></span>
+                        ${pressed(open.cycle)
+                          ? html`<span class="pill warn">reset…</span>`
+                          : html`<button class="btn sm" ?disabled=${!live(open)} @click=${(e: Event) => { e.stopPropagation(); c.onPress(open.cycle!, "button"); }}>
+                              <ha-icon icon="mdi:power-cycle"></ha-icon>Repornește</button>`}</div>`
+                    : nothing}
+                </div>
+              </div>`
+            : nothing}
+          ${speeds.length || poeSpeedIds.size
             ? nothing
             : html`<div class="muted">Viteza pe port nu apare: senzorii de link speed ai dispozitivului sunt dezactivați în HA. Dacă îi activezi, apar aici automat.</div>`}`
       : nothing}

@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.4.1] - 2026-11-30
+### Added
+- UniFi switch tab: tapping a PoE port opens a popup with power draw, link speed, PoE on/off, port on/off and power cycle. The power-cycle button stays on each port.
+- Port boxes show "PoE oprit" / "port oprit"; the PoE total counts only active ports. The uplink (PoE In) is left out.
+
 ## [1.4.0] - 2026-11-30
 ### Added
 - `scripts/install.sh`: installs or updates homelab-check on any Proxmox VE host (scripts, config, systemd units, first check); detects the MQTT, Zigbee2MQTT and Home Assistant guests on the first install and keeps an existing config.

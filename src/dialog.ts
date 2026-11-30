@@ -148,6 +148,21 @@ export class HomelabStatsDialog extends LitElement {
       .poe { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
       .pp { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: var(--hc-surface); border-radius: 10px; padding: 6px 6px 6px 10px; font-size: 12.5px; }
       .pp.on b { color: var(--hc-ok); }
+      .pp { cursor: pointer; }
+      .pp:hover { outline: 1px solid var(--hc-line); }
+      .pp-l { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+      .pop-ov {
+        position: absolute; inset: 0; z-index: 5; background: rgba(0, 0, 0, 0.45); border-radius: inherit;
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+      }
+      .pop {
+        width: min(360px, 100%); background: var(--ha-card-background, var(--card-background-color, #16202c)); border: 1px solid var(--hc-line); border-radius: 16px;
+        padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+      }
+      .pop-h { display: flex; justify-content: space-between; align-items: flex-start; }
+      .pop-h b { display: block; font-size: 15px; }
+      .pop-r { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; padding: 6px 0; border-top: 1px solid var(--hc-line); }
+      .pop-r small { display: block; font-size: 11.5px; color: var(--hc-sub); }
       .icon-btn.sm { width: 28px; height: 28px; --mdc-icon-size: 17px; }
       .dcols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 18px; }
       @container hs-dialog (min-width: 700px) { .dcols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -216,11 +231,11 @@ export class HomelabStatsDialog extends LitElement {
     }
   }
 
-  private async press(entity: string, domain: "button" | "update" | "light") {
+  private async press(entity: string, domain: "button" | "update" | "light" | "switch") {
     this.pressed = new Set([...this.pressed, entity]);
     try {
-      await this.hass.callService(domain, domain === "button" ? "press" : domain === "light" ? "toggle" : "install", { entity_id: entity });
-      if (domain === "light") {
+      await this.hass.callService(domain, domain === "button" ? "press" : domain === "light" || domain === "switch" ? "toggle" : "install", { entity_id: entity });
+      if (domain === "light" || domain === "switch") {
         const p = new Set(this.pressed);
         p.delete(entity);
         this.pressed = p;
