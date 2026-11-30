@@ -39,8 +39,12 @@ export interface DetailCtx {
   requested: Set<string>;
   pressed: Set<string>;
   onExpand: (id: string) => void;
+  /** Set by detailView. */
+  view?: string;
+  /** Name of the gateway, for its tab. */
+  title?: string;
   onRequest: (action: string, arg: string) => void;
-  onPress: (entity: string, domain: "button" | "update") => void;
+  onPress: (entity: string, domain: "button" | "update" | "light") => void;
 }
 
 // ---------- entity helpers ----------
@@ -359,34 +363,29 @@ function siteDevicesOf(h: HomeAssistant, gwClients?: string): SiteDev[] {
     .sort((a, b) => Number(sevOf(a.state) === "ok") - Number(sevOf(b.state) === "ok") || a.name.localeCompare(b.name));
 }
 
-function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): TemplateResult {
+const devTab: Record<string, string> = {};
+
+/** Firmware state with Update button, plus Restart. */
+function fwBar(c: DetailCtx, sib: string[]): TemplateResult {
   const h = c.hass;
-  const sib = siblings(h, g.clients ?? g.cpu);
-  const state = st(h, g.status)?.state;
   const updId = pick(sib, /^update\./);
   const upd = st(h, updId);
   const installed = upd?.attributes.installed_version as string | undefined;
   const latest = upd?.attributes.latest_version as string | undefined;
   const updating = !!upd?.attributes.in_progress;
   const restartId = pick(sib, /^button\..+_restart$/);
-  const ports = sib
-    .filter((e) => /^sensor\..+_port_\d+_link_speed$/.test(e))
-    .sort((a, b) => Number(a.match(/_port_(\d+)_/)![1]) - Number(b.match(/_port_(\d+)_/)![1]));
-  const lat = withLatency ? sib.filter((e) => /_wan_latency$/.test(e) && !!h.states[e]) : [];
-  const ssids = ssidsOf(h, g.clients);
-  const others = siteDevicesOf(h, g.clients);
-  const t = temp(h, g.temp);
   const pressed = (id?: string) => !!id && c.pressed.has(id);
-  return html`
-    <div class="fw">
-      <span>Firmware ${installed ?? "—"}</span>
+  return html`<div class="fw">
+      <span>${installed ? `Firmware ${installed}` : "Firmware necunoscut"}</span>
       ${updating || pressed(updId)
         ? html`<span class="pill warn">se actualizează…</span>`
         : upd?.state === "on" && updId
         ? html`<button class="btn sm warnb" @click=${(e: Event) => { e.stopPropagation(); c.onPress(updId, "update"); }}>
             <ha-icon icon="mdi:download"></ha-icon>Actualizează la ${latest}
           </button>`
-        : html`<span class="pill ok">La zi</span>`}
+        : updId && installed
+        ? html`<span class="pill ok">La zi</span>`
+        : nothing}
       ${restartId
         ? pressed(restartId)
           ? html`<span class="pill warn">repornește…</span>`
@@ -394,7 +393,103 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
               <ha-icon icon="mdi:restart"></ha-icon>Repornește
             </button>`
         : nothing}
+    </div>`;
+}
+
+/** A UniFi switch or access point: state, firmware, PoE ports, LED. */
+function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
+  const h = c.hass;
+  const sib = siblings(h, clientsId);
+  const state = st(h, pick(sib, /^sensor\..+_state$/))?.state;
+  const cpu = num(h, pick(sib, /_cpu_utilization$/));
+  const mem = num(h, pick(sib, /_memory_utilization$/));
+  const t = temp(h, pick(sib, /_temperature$/));
+  const clients = num(h, clientsId);
+  const suffix = (e: string) => Number(e.match(/_(\d+)$/)?.[1] ?? 1);
+  const poe = sib
+    .filter((e) => /^sensor\..+_poe_power(_\d+)?$/.test(e))
+    .sort((a, b) => suffix(a) - suffix(b))
+    .map((e, i) => {
+      const sfx = e.match(/_poe_power(_\d+)?$/)?.[1] ?? "";
+      const stem = e.slice(7).replace(/_poe_power(_\d+)?$/, "");
+      return { id: e, n: i + 1, w: num(h, e), cycle: sib.find((x) => x === `button.${stem}_power_cycle${sfx}`) };
+    });
+  const speeds = sib
+    .filter((e) => /^sensor\..+_link_speed(_\d+)?$/.test(e) && !/poe_in/.test(e) && !!h.states[e])
+    .sort((a, b) => suffix(a) - suffix(b));
+  const led = pick(sib, /^light\..+_led$/);
+  const ledOn = st(h, led)?.state === "on";
+  const total = poe.reduce((a, p) => a + (p.w ?? 0), 0);
+  const active = poe.filter((p) => (p.w ?? 0) > 0.05).length;
+  const sev = sevOf(state);
+  const pressed = (id?: string) => !!id && c.pressed.has(id);
+  return html`
+    ${fwBar(c, sib)}
+    <div class="dgrid">
+      ${metric("Stare", sev === "ok" ? "Online" : stateLabel(state ?? "offline"), `uptime ${uptime(h, pick(sib, /_uptime$/))}`, sev)}
+      ${cpu !== undefined ? metric("CPU", `${fmt(cpu)}%`) : nothing}
+      ${mem !== undefined ? metric("RAM", `${fmt(mem)}%`) : nothing}
+      ${t !== undefined ? metric("Temp", `${fmt(t)} °C`) : nothing}
+      ${metric("Clienți", fmt(clients))}
+      ${poe.length ? metric("PoE total", `${fmt(total, 1)} W`, `${active} / ${poe.length} porturi active`) : nothing}
     </div>
+    ${poe.length
+      ? html`${blockHead("mdi:flash", "Porturi PoE", "live", "putere · power cycle")}
+          <div class="poe">${poe.map(
+            (p) => html`<div class="pp ${(p.w ?? 0) > 0.05 ? "on" : ""}">
+              <span><b>Port ${p.n}</b> <span class="muted">${p.w === undefined ? "—" : `${fmt(p.w, 1)} W`}</span></span>
+              ${p.cycle
+                ? pressed(p.cycle)
+                  ? html`<span class="pill warn">reset…</span>`
+                  : html`<button class="icon-btn sm" title="Power cycle port ${p.n}" aria-label="Power cycle port ${p.n}"
+                      @click=${(e: Event) => { e.stopPropagation(); c.onPress(p.cycle!, "button"); }}><ha-icon icon="mdi:power-cycle"></ha-icon></button>`
+                : nothing}
+            </div>`
+          )}</div>
+          ${speeds.length
+            ? nothing
+            : html`<div class="muted">Viteza pe port nu apare: senzorii de link speed ai dispozitivului sunt dezactivați în HA. Dacă îi activezi, apar aici automat.</div>`}`
+      : nothing}
+    ${speeds.length
+      ? html`${blockHead("mdi:ethernet", "Viteză porturi", "live", "")}
+          ${speeds.map((e, i) => {
+            const v = num(h, e);
+            return row(`Port ${i + 1}`, v ? (v >= 1000 ? `${fmt(v / 1000, v % 1000 ? 1 : 0)} Gbps` : `${fmt(v)} Mbps`) : html`<span class="muted">neconectat</span>`);
+          })}`
+      : nothing}
+    ${led
+      ? html`${blockHead("mdi:led-on", "LED", "", "")}
+          ${row("LED dispozitiv", html`<button class="btn sm" @click=${(e: Event) => { e.stopPropagation(); c.onPress(led, "light"); }}>${ledOn ? "Pornit" : "Oprit"}</button>`)}`
+      : nothing}
+  `;
+}
+
+function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): TemplateResult {
+  const h = c.hass;
+  const sib = siblings(h, g.clients ?? g.cpu);
+  const state = st(h, g.status)?.state;
+  const ports = sib
+    .filter((e) => /^sensor\..+_port_\d+_link_speed$/.test(e))
+    .sort((a, b) => Number(a.match(/_port_(\d+)_/)![1]) - Number(b.match(/_port_(\d+)_/)![1]));
+  const lat = withLatency ? sib.filter((e) => /_wan_latency$/.test(e) && !!h.states[e]) : [];
+  const ssids = ssidsOf(h, g.clients);
+  const others = siteDevicesOf(h, g.clients);
+  const t = temp(h, g.temp);
+  const sel = devTab[c.view ?? ""] ?? "";
+  const gwDev = reg(h)[g.clients ?? ""]?.device_id;
+  const gwName = (gwDev ? devs(h)[gwDev]?.name_by_user ?? devs(h)[gwDev]?.name : undefined) ?? c.title ?? "Gateway";
+  const tabs = [{ id: "", name: gwName, state }, ...others.map((d) => ({ id: d.id, name: d.name, state: d.state }))];
+  const tabBar = others.length
+    ? html`<div class="dtabs">${tabs.map(
+        (t) => html`<button class="dtab ${sel === t.id ? "on" : ""}" @click=${(e: Event) => { e.stopPropagation(); devTab[c.view ?? ""] = t.id; c.onExpand(c.expanded); }}>
+          <span class="dot ${sevOf(t.state)}"></span>${t.name}
+        </button>`
+      )}</div>`
+    : nothing;
+  if (sel && others.some((d) => d.id === sel)) return html`${tabBar}${devicePanel(c, sel)}`;
+  return html`
+    ${tabBar}
+    ${fwBar(c, sib)}
     <div class="dgrid">
       ${metric("Stare", state && OK_STATES.has(state) ? "Online" : stateLabel(state ?? "offline"), `uptime ${uptime(h, pick(sib, /_uptime$/))}`, sevOf(state))}
       ${metric("CPU", `${fmt(num(h, g.cpu))}%`)}
@@ -419,16 +514,6 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
       ? html`<div class="dsec">${blockHead("mdi:wifi", "Rețele WiFi", "live", "")}
           ${ssids.map((s) => row(s.name, !s.on ? html`<span class="muted">oprită</span>` : s.clients === undefined ? html`<span class="muted">indisponibil</span>` : `${fmt(s.clients)} ${s.clients === 1 ? "client" : "clienți"}`))}</div>`
       : nothing}
-    ${others.length
-      ? html`<div class="dsec">${blockHead("mdi:access-point-network", "Dispozitive pe site", "live", "")}
-          ${others.map((d) => {
-            const sev = sevOf(d.state);
-            return row(
-              html`${d.name}${d.upd === "on" ? html` <span class="pill warn">update</span>` : nothing}`,
-              pill(sev, sev === "ok" ? `online · ${fmt(d.clients)} ${d.clients === 1 ? "client" : "clienți"}` : stateLabel(d.state ?? "offline"))
-            );
-          })}</div>`
-      : nothing}
     </div>
   `;
 }
@@ -436,8 +521,8 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
 export function detailView(v: DetailView, c: DetailCtx): TemplateResult {
   if (v === "internet") return internetView(c);
   if (v === "proxmox") return proxmoxView(c);
-  if (v === "gateway") return gatewayView(c, { ...DEFAULTS.gateway, ...c.config.gateway }, false);
-  return gatewayView(c, { ...DEFAULTS.remote, ...c.config.remote }, true);
+  if (v === "gateway") return gatewayView({ ...c, view: v, title: c.title || "UCG Ultra" }, { ...DEFAULTS.gateway, ...c.config.gateway }, false);
+  return gatewayView({ ...c, view: v, title: c.title || "Gateway" }, { ...DEFAULTS.remote, ...c.config.remote }, true);
 }
 
 /** Subtitle under the window title. */

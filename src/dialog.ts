@@ -137,6 +137,18 @@ export class HomelabStatsDialog extends LitElement {
       .gk { font-size: 10.5px; color: var(--hc-sub); }
       .gx { padding: 4px 10px 10px 50px; background: var(--hc-surface); border-bottom: 1px solid var(--hc-line); }
       .gx-act { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+      .dtabs { display: flex; gap: 6px; flex-wrap: wrap; }
+      .dtab {
+        font: inherit; font-size: 12.5px; font-weight: 600; color: var(--hc-sub); background: var(--hc-surface);
+        border: 1px solid var(--hc-line); border-radius: 999px; padding: 5px 12px; cursor: pointer; display: flex; align-items: center; gap: 7px;
+      }
+      .dtab.on { color: var(--hc-accent); border-color: color-mix(in srgb, var(--hc-accent) 55%, transparent); background: color-mix(in srgb, var(--hc-accent) 12%, transparent); }
+      .dtab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--hc-ok); }
+      .dtab .dot.warn { background: var(--hc-warn); } .dtab .dot.crit { background: var(--hc-crit); }
+      .poe { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+      .pp { display: flex; justify-content: space-between; align-items: center; gap: 6px; background: var(--hc-surface); border-radius: 10px; padding: 6px 6px 6px 10px; font-size: 12.5px; }
+      .pp.on b { color: var(--hc-ok); }
+      .icon-btn.sm { width: 28px; height: 28px; --mdc-icon-size: 17px; }
       .dcols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 18px; }
       @container hs-dialog (min-width: 700px) { .dcols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
       .dsec { display: flex; flex-direction: column; min-width: 0; }
@@ -204,10 +216,16 @@ export class HomelabStatsDialog extends LitElement {
     }
   }
 
-  private async press(entity: string, domain: "button" | "update") {
+  private async press(entity: string, domain: "button" | "update" | "light") {
     this.pressed = new Set([...this.pressed, entity]);
     try {
-      await this.hass.callService(domain, domain === "button" ? "press" : "install", { entity_id: entity });
+      await this.hass.callService(domain, domain === "button" ? "press" : domain === "light" ? "toggle" : "install", { entity_id: entity });
+      if (domain === "light") {
+        const p = new Set(this.pressed);
+        p.delete(entity);
+        this.pressed = p;
+        return;
+      }
     } catch (e) {
       console.error("homelab-stats-dialog: press failed", e);
       const p = new Set(this.pressed);

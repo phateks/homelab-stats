@@ -159,8 +159,12 @@ export class ModelBuilder {
   unifiIds(): string[] {
     const u = this.config.unifi;
     if (Array.isArray(u)) return u;
+    const ents = (this.hass as unknown as { entities?: Record<string, { device_id?: string }> }).entities ?? {};
+    const devs = (this.hass as unknown as { devices?: Record<string, { model?: string }> }).devices ?? {};
+    // WiFi networks are UniFi "devices" too; they belong in the gateway window, not in the device list.
+    const wlan = (id: string) => /wlan/i.test(devs[ents[id]?.device_id ?? ""]?.model ?? "");
     return this.platformIds("unifi").filter(
-      (id) => /^sensor\..+_clients$/.test(id) && !!this.hass.states[id] && !NO_VALUE.has(this.hass.states[id].state)
+      (id) => /^sensor\..+_clients$/.test(id) && !wlan(id) && !!this.hass.states[id] && !NO_VALUE.has(this.hass.states[id].state)
     );
   }
 

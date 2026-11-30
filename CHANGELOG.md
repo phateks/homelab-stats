@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.6] - 2026-11-30
+### Added
+- UCG Ultra and Dobro windows have a tab per UniFi device on the site (gateway, switches, access points). A switch or access point shows state, uptime, firmware with Update, restart, CPU/RAM when available, clients, PoE power per port with power cycle, PoE total, port speeds (when enabled in HA) and an LED toggle.
+- Internet window chart has a scale (max ms, 0 ms) and the 24h span.
+### Fixed
+- Internet window: provider names come from the entity id (the Google line was labelled "Phat").
+- WiFi networks are no longer listed among UniFi devices in the card.
+
 ## [1.2.5] - 2026-11-30
 ### Fixed
 - UCG Ultra / Dobro windows: WiFi networks are read from the UniFi WLAN devices, one row per network, preferring the one with data when UniFi left an old duplicate behind.
