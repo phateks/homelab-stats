@@ -1,14 +1,30 @@
 # Homelab Stats Card
 
-A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways and guests **live**, plus a **daily health-check report** from the Proxmox host. Tap the card for a details popup.
+A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways and guests **live**, plus a **daily health-check report** from the Proxmox host. Each tile opens its own window; the rest of the card opens the general window with the report, actions and history.
 
-| Phone | Laptop (tall cell) |
+| Phone | Laptop |
 |---|---|
-| ![phone](docs/images/phone.png) | ![laptop](docs/images/laptop.png) |
+| ![Card on a phone](docs/images/card-phone.png) | ![Card on a laptop](docs/images/card-laptop.png) |
 
-| Incident mode | Details popup |
+**Incident mode**: problems grouped by root cause, live problems next to the daily report.
+
+![Incident mode](docs/images/card-incident.png)
+
+### A window for every tile
+
+| Internet | Proxmox |
 |---|---|
-| ![incident](docs/images/incident.png) | ![dialog](docs/images/dialog.png) |
+| ![Internet window](docs/images/window-internet.png) | ![Proxmox window](docs/images/window-proxmox.png) |
+
+| UniFi gateway | UniFi switch (PoE ports) |
+|---|---|
+| ![UCG Ultra window](docs/images/window-ucg.png) | ![USW Ultra 60W tab](docs/images/window-switch.png) |
+
+### General window: report, actions, history
+
+| Problems and report | Actions: approvals and updates |
+|---|---|
+| ![Problems and report tab](docs/images/general-report.png) | ![Actions tab](docs/images/general-actions.png) |
 
 ## What it shows
 
