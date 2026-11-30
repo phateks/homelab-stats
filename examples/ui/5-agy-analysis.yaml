@@ -1,0 +1,22 @@
+# Paste this into: Settings > Automations & scenes > Create automation > Create new automation
+#   > three dots (top right) > Edit in YAML  (replace everything that is there), then Save.
+# Replace notify.mobile_app_YOUR_PHONE with your phone (see docs/INSTALL.md, part C).
+# Replace /YOUR-DASHBOARD/0 with the address of the dashboard that has the card.
+alias: Homelab - concluzia agy
+mode: queued
+triggers:
+  - trigger: mqtt
+    topic: homelab/agy/result
+actions:
+  - action: notify.mobile_app_YOUR_PHONE
+    data:
+      title: >-
+        Homelab · agy{{ ' (eroare)' if trigger.payload_json.status != 'ok' else '' }}
+      message: >-
+        {{ trigger.payload_json.summary }}
+        {%- if trigger.payload_json.proposal is defined and trigger.payload_json.proposal.action != 'none' %}
+        Propunere: {{ trigger.payload_json.proposal.action }} {{ trigger.payload_json.proposal.arg }} (vezi notificarea de aprobare){% endif %}
+      data:
+        tag: homelab_agy
+        group: homelab
+        url: /YOUR-DASHBOARD/0?homelab=actions

@@ -1,0 +1,17 @@
+# Paste this into: Settings > Automations & scenes > Create automation > Create new automation
+#   > three dots (top right) > Edit in YAML  (replace everything that is there), then Save.
+alias: Homelab - trimite decizia la runbook
+mode: queued
+triggers:
+  - trigger: event
+    event_type: mobile_app_notification_action
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.action is string and trigger.event.data.action.startswith('HL_') }}"
+actions:
+  - action: mqtt.publish
+    data:
+      topic: homelab/actions/cmd
+      payload: >-
+        {% set a = trigger.event.data.action %}
+        {{ {'id': a.split('_', 2)[2], 'decision': 'approve' if a.startswith('HL_APPROVE_') else 'ignore'} | tojson }}

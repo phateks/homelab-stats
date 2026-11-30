@@ -3,6 +3,8 @@
 #
 #   bash install.sh                         # from a clone of the repo: scripts/install.sh
 #   bash install.sh --mqtt-user homelab --mqtt-pass '...'
+#   bash install.sh --mqtt-host 192.168.1.10 --mqtt-user homelab --mqtt-pass '...'
+#        (broker outside the Proxmox containers, e.g. the Mosquitto app in Home Assistant)
 #
 # What it does:
 #   1. copies the scripts to /opt/homelab-check (the previous ones are kept as *.bak-<date>);
@@ -17,10 +19,11 @@ set -euo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd)
 DIR=/opt/homelab-check
 TS=$(date +%Y%m%d-%H%M%S)
-MQ_USER="" MQ_PASS="" START=1
+MQ_USER="" MQ_PASS="" MQ_HOST="" START=1
 while [[ $# -gt 0 ]]; do case $1 in
   --mqtt-user) MQ_USER=$2; shift 2 ;;
   --mqtt-pass) MQ_PASS=$2; shift 2 ;;
+  --mqtt-host) MQ_HOST=$2; shift 2 ;;
   --no-start)  START=0; shift ;;
   *) echo "unknown option: $1" >&2; exit 2 ;;
 esac; done
@@ -46,13 +49,14 @@ for f in lib.sh check.sh runbook.sh updates.sh agy-analyze.sh; do
 done
 install -m 0644 "$SRC/config.env.example" "$DIR/config.env.example"
 
+set_cfg(){ sed -i "s|^$1=.*|$1=\"$2\"|" "$DIR/config.env"; }
 if [[ ! -f $DIR/config.env ]]; then
   say "config.env (first install): detecting containers"
   cp "$DIR/config.env.example" "$DIR/config.env"
-  set_cfg(){ sed -i "s|^$1=.*|$1=\"$2\"|" "$DIR/config.env"; }
+  chmod 600 "$DIR/config.env"
   for id in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do
     has(){ pct exec "$id" -- sh -c "command -v $1 >/dev/null 2>&1 || systemctl list-unit-files 2>/dev/null | grep -q '^$1'" 2>/dev/null; }
-    if has mosquitto && ! grep -q '^MQTT_CT="[0-9]' "$DIR/config.env"; then set_cfg MQTT_CT "$id"; echo "   MQTT broker: LXC $id"; fi
+    if [[ -z $MQ_HOST ]] && has mosquitto && ! grep -q '^MQTT_CT="[0-9]' "$DIR/config.env"; then set_cfg MQTT_CT "$id"; echo "   MQTT broker: LXC $id"; fi
     if pct exec "$id" -- test -d /opt/zigbee2mqtt 2>/dev/null && ! grep -q '^Z2M_GUEST="[0-9]' "$DIR/config.env"; then
       set_cfg Z2M_GUEST "$id"; set_cfg Z2M_TOPIC zigbee2mqtt; echo "   Zigbee2MQTT: LXC $id"
     fi
@@ -63,8 +67,14 @@ if [[ ! -f $DIR/config.env ]]; then
   for id in $(qm list | awk 'NR>1{print $1}'); do
     if qm config "$id" | grep -qiE '^(name|description):.*(haos|home.?assistant)'; then set_cfg HA_GUEST "$id"; echo "   Home Assistant: VM $id (set HA_URL in config.env)"; fi
   done
+  if [[ -n $MQ_HOST ]]; then set_cfg MQTT_CT ""; set_cfg MQTT_HOST "$MQ_HOST"; echo "   MQTT broker: $MQ_HOST"; fi
 else
   say "config.env exists: left unchanged"
+fi
+# Broker not in a local container: the MQTT clients run on the host.
+if ! grep -q '^MQTT_CT="\?[0-9]' "$DIR/config.env" && ! command -v mosquitto_pub >/dev/null; then
+  say "Installing mosquitto-clients on the host (broker is not in a local container)"
+  apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq mosquitto-clients
 fi
 
 if [[ -n $MQ_USER ]]; then echo -n "$MQ_USER" > "$DIR/mqtt.user"; chmod 600 "$DIR/mqtt.user"; fi

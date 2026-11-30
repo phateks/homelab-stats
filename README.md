@@ -1,5 +1,7 @@
 # Homelab Stats Card
 
+> **Installing?** Start with the [step-by-step guide](docs/INSTALL.md).
+
 A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways and guests **live**, plus a **daily health-check report** from the Proxmox host. Each tile opens its own window; the rest of the card opens the general window with the report, actions and history.
 
 | Phone | Laptop |
@@ -144,7 +146,7 @@ Actions that need approval become *pending* and send a phone notification with *
 /opt/homelab-check/runbook.sh run test --reason "check the phone buttons"
 ```
 
-HA automations for the notifications: [`examples/actions-automations.yaml`](examples/actions-automations.yaml).
+HA automations for the notifications: one per file, ready to paste in the automation editor, in [`examples/ui/`](examples/ui) (or all together in [`examples/actions-automations.yaml`](examples/actions-automations.yaml) for `automations.yaml`).
 
 ## agy: analysis of the morning problems (optional)
 
@@ -184,7 +186,9 @@ The **Update** button publishes a request (`homelab/actions/request`); the runbo
 
 ## Installation
 
-**HACS:** Frontend → ⋮ → Custom repositories → `https://github.com/phateks/homelab-stats` (Dashboard) → install *Homelab Stats Card*.
+**New to this? Follow the [step-by-step installation guide](docs/INSTALL.md)**: Proxmox VE integration, MQTT broker, the card, the scripts on Proxmox and phone notifications, with what you should see after each step.
+
+**Marketplace / HACS:** Frontend → ⋮ → Custom repositories → `https://github.com/phateks/homelab-stats` (Dashboard) → install *Homelab Stats Card*.
 
 **Manual:** copy `homelab-stats-card.js` to `/config/www/` and add the resource `/local/homelab-stats-card.js` (JavaScript Module).
 
