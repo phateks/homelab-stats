@@ -79,7 +79,7 @@ The card has two halves with different sources.
 
 A tile with none of its entities in Home Assistant is hidden; `show: true/false` forces it. The windows show what each device exposes: firmware updates, restart buttons, ports, PoE and LEDs appear when the device has those entities. The per-device tabs, WiFi networks and the *UniFi network* block are UniFi-only.
 
-**Daily report, actions and updates: from scripts on the Proxmox host.** The morning check, the *Problems and report*, *Actions* and *History* tabs, updates with approval and the agy analysis come from `scripts/` installed on the Proxmox host, which publish over MQTT (see below). Without them the live part works as usual; the header says *date live* and the report tabs stay empty. The scripts are still written for the author's homelab (container ids, Frigate address, update list) and need editing before use elsewhere.
+**Daily report, actions and updates: from scripts on the Proxmox host.** The morning check, the *Problems and report*, *Actions* and *History* tabs, updates with approval and the agy analysis come from `scripts/` installed on the Proxmox host, which publish over MQTT (see below). Without them the live part works as usual; the header says *date live* and the report tabs stay empty. `scripts/install.sh` sets them up on any Proxmox VE host: containers are found automatically and optional checks (Home Assistant, Frigate, Zigbee2MQTT, agy) are turned on in `config.env` (see below).
 
 ## Data sources
 
@@ -95,18 +95,29 @@ Guests and UniFi devices are discovered automatically from those integrations.
 
 `scripts/check.sh` runs without any AI, writes `/var/log/homelab-check/YYYY-MM-DD.json` (30 days) and publishes the report over MQTT (retained) with discovery, so HA creates `sensor.homelab_check_homelab_status` (state `ok` / `warn` / `crit`, report in attributes).
 
+**Install on the Proxmox host** (as root, from a clone of this repo):
+
 ```bash
-mkdir -p /opt/homelab-check
-cp scripts/check.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/check.sh
-# MQTT user for the script (password typed by you, stored root-only)
+# an MQTT user for the scripts, if your broker runs in an LXC (here 104):
 pct exec 104 -- mosquitto_passwd /etc/mosquitto/passwd homelab && pct exec 104 -- systemctl reload mosquitto
-read -rs -p "MQTT password: " P && printf '%s' "$P" > /opt/homelab-check/mqtt.pass && chmod 600 /opt/homelab-check/mqtt.pass && unset P
-cp scripts/homelab-check.{service,timer} /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now homelab-check.timer
-/opt/homelab-check/check.sh   # first run
+bash scripts/install.sh --mqtt-user homelab --mqtt-pass 'the-password'
 ```
 
-Edit the variables at the top of the script (HA and Frigate URLs, MQTT container id) and the `deps()` map in the assembly section (which check depends on which guest) for your setup.
+`install.sh` copies the scripts to `/opt/homelab-check` (keeping the previous ones as `*.bak-<date>`), creates `config.env` on the first install, installs the systemd units (check at 08:00 and 5 minutes after boot, plus the approvals listener) and runs the first check. On the first install it detects the LXC running Mosquitto, a Zigbee2MQTT container, a Home Assistant VM and containers with host bind mounts. An existing `config.env` is never changed; run `install.sh` again to update the scripts.
+
+**Settings** live in `/opt/homelab-check/config.env` (template: [`scripts/config.env.example`](scripts/config.env.example)). An empty value turns that check or action off:
+
+| Setting | Turns on |
+|---|---|
+| `MQTT_CT` / `MQTT_HOST` | where the broker is (in an LXC, or reachable from the host) |
+| `HA_URL`, `HA_GUEST` | Home Assistant check; problems grouped under its guest |
+| `FRIGATE_URL`, `FRIGATE_GUEST` | Frigate, camera fps, detector speed, recordings disk |
+| `Z2M_TOPIC`, `Z2M_GUEST` | Zigbee2MQTT bridge state and the `restart_z2m` action |
+| `AGY_CT` | the agy analysis |
+| `UPDATES_EXCLUDE`, `NO_SNAPSHOT`, `UPDATE_COMPONENTS` | see *Updates* |
+| `WARN_PCT`, `CRIT_PCT`, `CPU_TEMP_*`, `PING_HOST`, `THIN_POOL` | thresholds and targets |
+
+Root causes are grouped automatically from these settings: cameras under Frigate, Frigate under its guest, Zigbee2MQTT under its container and the broker, Home Assistant under its VM.
 
 Phone notification example: [`examples/notify-automation.yaml`](examples/notify-automation.yaml).
 
@@ -117,20 +128,18 @@ Phone notification example: [`examples/notify-automation.yaml`](examples/notify-
 | Action | Policy | What it does |
 |---|---|---|
 | `start_guest <vmid>` | safe (runs at once) | starts a stopped guest that has `onboot=1` |
-| `restart_z2m` | safe | restarts Zigbee2MQTT in LXC 105 |
-| `restart_guest <vmid>` | needs approval | reboots a VM/LXC (never LXC 112 / agy) |
-| `restart_mqtt` | needs approval | restarts the MQTT broker |
+| `restart_z2m` | safe | restarts Zigbee2MQTT in `Z2M_GUEST` (only when set) |
+| `restart_guest <vmid>` | needs approval | reboots a VM/LXC (never the agy container) |
+| `restart_mqtt` | needs approval | restarts the MQTT broker in `MQTT_CT` (only when set) |
 | `test` | needs approval | does nothing; tests the approval flow |
 | `update_ct <vmid>` | needs approval | snapshot + update of a container (see *Updates*) |
 | `rollback_ct <vmid>` | needs approval | back to the last pre-update snapshot |
 | `update_host` | needs approval | Proxmox `apt dist-upgrade`, no reboot |
-| `reboot_host` | needs approval | reboots Proxmox (HA and everything else go down for a few minutes) |
+| `reboot_host` | needs approval | reboots Proxmox (every VM and container goes down for a few minutes) |
 
 Actions that need approval become *pending* and send a phone notification with **Approve / Ignore** buttons (`homelab/actions/pending`). The buttons publish the decision to `homelab/actions/cmd`; `homelab-actions.service` on the host executes only pending ids it created itself, re-validating them first. Pending proposals expire after 24 h. Results go to `/var/log/homelab-check/actions.jsonl`, to `homelab/actions/result` (phone notification) and to `sensor.homelab_check_homelab_actions` (pending count + history).
 
 ```bash
-cp scripts/runbook.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/runbook.sh
-cp scripts/homelab-actions.service /etc/systemd/system/ && systemctl daemon-reload && systemctl enable --now homelab-actions
 /opt/homelab-check/runbook.sh list
 /opt/homelab-check/runbook.sh run test --reason "check the phone buttons"
 ```
@@ -139,14 +148,13 @@ HA automations for the notifications: [`examples/actions-automations.yaml`](exam
 
 ## agy: analysis of the morning problems (optional)
 
-When the 08:00 report has problems, `scripts/agy-analyze.sh` (run as `ExecStartPost` of `homelab-check.service`) collects the relevant context from the host — guest status and tasks, kernel OOM lines, Zigbee2MQTT / Frigate logs, storage, the last backup log — removes secrets (MQTT password, `password=`/`token=`-style values, long tokens, public IPs) and hands it to [agy](https://antigravity.google) in LXC 112.
+When the 08:00 report has problems, `scripts/agy-analyze.sh` (run as `ExecStartPost` of `homelab-check.service`) collects the relevant context from the host — guest status and tasks, kernel OOM lines, Zigbee2MQTT / Frigate logs, storage, the last backup log — removes secrets (MQTT password, `password=`/`token=`-style values, long tokens, public IPs) and hands it to [agy](https://antigravity.google) in the LXC set as `AGY_CT` (empty = no analysis).
 
 agy gets everything inside the prompt and runs with `--sandbox --mode plan` in headless mode, where every tool permission is denied: it has no SSH, no HA token and cannot run commands. It must answer with a fixed JSON schema: a short summary, per-problem cause (and whether it is normal), confidence, and at most one proposal from the runbook allowlist (or `none`). A proposal goes through `runbook.sh run … --by agy`, which **always asks for approval**, even for actions that are normally "safe".
 
 Results: `/var/log/homelab-check/agy/YYYY-MM-DD.json`, `sensor.homelab_check_homelab_agy` (MQTT), and a phone notification with the summary (`homelab/agy/result`).
 
 ```bash
-cp scripts/agy-analyze.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/agy-analyze.sh
 /opt/homelab-check/agy-analyze.sh --force --dry-run   # see exactly what agy would receive
 ```
 
@@ -154,14 +162,23 @@ cp scripts/agy-analyze.sh /opt/homelab-check/ && chmod 700 /opt/homelab-check/ag
 
 `scripts/updates.sh check` runs inside the 08:00 check and adds an `updates` list to the report: for each component the installed and latest version (from GitHub releases or apt) and the number of pending OS packages (and how many are security updates). They show in the card (*Updates* block) and in the popup (*Actions* tab), each with an **Update** button.
 
-| Component | How it is updated (`updates.sh do <id>`) |
+**Which components.** The Proxmox host, plus every running LXC, found automatically:
+
+| Container | How it is updated (`updates.sh do <id>`) |
 |---|---|
+| made with [community-scripts](https://community-scripts.github.io/ProxmoxVE/) (has the `update` command) | that script in silent mode (`PHS_SILENT=1`, default menu choice) + OS packages |
+| anything else | OS packages (`apt dist-upgrade`) |
 | Proxmox host | `apt dist-upgrade`, no automatic reboot (a separate `reboot_host` action, with a warning) |
-| community-scripts LXCs (ESPHome, Mosquitto, Zigbee2MQTT, Node-RED, qBittorrent, Jellyfin, Heimdall) | their `update` script in silent mode (`PHS_SILENT=1`, first/default menu choice) + OS packages |
-| cloudflared | apt (Cloudflare repo) |
-| ebusd | the matching `.deb` from the GitHub release (same Debian codename / MQTT variant) + OS packages |
-| agy | `agy update` + OS packages |
-| Frigate (VM, docker-compose) | info only — update by hand, the config changes between versions |
+
+For discovered containers the app version is not compared with GitHub, so the **Update** button shows when they have packages to install. To compare app versions, or for a special method, add a rule to `UPDATE_COMPONENTS` in `config.env` (one per line, `id|name|method|service|installed|latest`), e.g.:
+
+```
+105|Zigbee2MQTT|cs|zigbee2mqtt|pkgjson:/opt/zigbee2mqtt|gh:Koenkk/zigbee2mqtt
+109|ebusd|deb|ebusd|dpkg:ebusd|gh:john30/ebusd
+111|Frigate|notify|-|frigate|gh:blakeblackshear/frigate
+```
+
+Methods: `cs`, `apt`, `deb` (ebusd `.deb` from GitHub), `agy`, `notify` (information only, e.g. a VM updated by hand). `UPDATES_EXCLUDE` leaves containers out; `NO_SNAPSHOT` lists containers with host bind mounts, which Proxmox can't snapshot (they update without one). A repository that doesn't answer is skipped after 90 s instead of blocking the check.
 
 The **Update** button publishes a request (`homelab/actions/request`); the runbook turns it into a proposal that needs approval. Container updates take a snapshot first (`pre-update-*`, at most 2 snapshots per guest; manual snapshots are never deleted) and run in the background (`systemd-run`); the result arrives as a phone notification and the report is refreshed. `rollback_ct <id>` (approval) returns a container to its last pre-update snapshot.
 

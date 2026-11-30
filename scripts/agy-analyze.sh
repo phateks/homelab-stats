@@ -1,6 +1,6 @@
 #!/bin/bash
 # agy-analyze — dupa verificarea de la 08:00, daca raportul are probleme, strange contextul
-# relevant (loguri, stari), il curata de secrete si il da lui agy (LXC 112) sa-l analizeze.
+# relevant (loguri, stari), il curata de secrete si il da lui agy (LXC-ul din AGY_CT) sa-l analizeze.
 #
 # agy NU are acces la Proxmox, la HA sau la retea interna: primeste totul in prompt, ruleaza
 # cu --sandbox --mode plan, fara permisiuni la unelte, si trebuie sa raspunda intr-un JSON fix.
@@ -13,17 +13,13 @@
 #   agy-analyze.sh --dry-run           # arata doar ce primeste agy, nu ruleaza agy
 set -u
 export LC_ALL=C
-DIR=/opt/homelab-check
-OUT=/var/log/homelab-check
+DIR=${HOMELAB_DIR:-/opt/homelab-check}
+. "$DIR/lib.sh"
 AOUT=$OUT/agy
-FRIGATE=http://192.168.0.185:5000
-AGY_CT=112
-MODEL=gemini-3.8-flash-medium
-MQTT_CT=104
-MQTT_U=$(cat "$DIR/mqtt.user" 2>/dev/null || echo homelab)
-MQTT_P=$(cat "$DIR/mqtt.pass" 2>/dev/null)
-NODE=$(hostname)
+MODEL=$AGY_MODEL
 MAX_CONTEXT=40000
+# Fara AGY_CT in config.env, analiza agy e oprita.
+[[ -n $AGY_CT ]] || { echo "agy nu e configurat (AGY_CT gol in config.env)"; exit 0; }
 mkdir -p "$AOUT"
 
 REPORT=$OUT/latest.json FORCE=0 DRY=0
@@ -33,7 +29,7 @@ while [[ $# -gt 0 ]]; do case $1 in
 esac; done
 
 mqtt_pub(){ [[ -n $MQTT_P ]] || return 0; local r=(); [[ ${2:-0} == 1 ]] && r=(-r)
-  pct exec $MQTT_CT -- mosquitto_pub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" "${r[@]}" -t "$1" -s; }
+  mqtt_run mosquitto_pub "${r[@]}" -t "$1" -s; }
 
 overall=$(jq -r .overall "$REPORT")
 if [[ $overall == ok && $FORCE == 0 ]]; then echo "raport ok, agy nu ruleaza"; exit 0; fi
@@ -69,11 +65,11 @@ build_context(){
         (( done_store )) && continue; done_store=1
         sec "Stocare"; pvesm status; df -h -x tmpfs -x devtmpfs | head -n 20 ;;
       smart_*) sec "SMART ${id#smart_}"; smartctl -H -A "/dev/${id#smart_}" 2>&1 | head -n 40 ;;
-      z2m) sec "Zigbee2MQTT (LXC 105)"; pct exec 105 -- journalctl -u zigbee2mqtt -n 40 --no-pager 2>&1 ;;
+      z2m) [[ -n $Z2M_GUEST ]] && { sec "Zigbee2MQTT (LXC $Z2M_GUEST)"; pct exec "$Z2M_GUEST" -- journalctl -u "$Z2M_SERVICE" -n 40 --no-pager 2>&1; } ;;
       frigate|cam_*|det_*)
         (( done_frig )) && continue; done_frig=1
-        sec "Frigate"; qm status 111
-        curl -s -m 8 "$FRIGATE/api/logs/frigate" | jq -r '(.lines // [])[-40:][]' 2>/dev/null ;;
+        sec "Frigate"; [[ -n $FRIGATE_GUEST ]] && { qm status "$FRIGATE_GUEST" 2>/dev/null || pct status "$FRIGATE_GUEST"; }
+        [[ -n $FRIGATE_URL ]] && curl -s -m 8 "$FRIGATE_URL/api/logs/frigate" | jq -r '(.lines // [])[-40:][]' 2>/dev/null ;;
       systemd)
         sec "Unitati systemd cazute"; systemctl --failed --no-legend --plain
         for u in $(systemctl --failed --no-legend --plain | awk '{print $1}'); do echo "-- $u"; journalctl -u "$u" -n 15 --no-pager; done ;;
@@ -81,8 +77,9 @@ build_context(){
         sec "Ultimul backup"
         upid=$(pvesh get "/nodes/$NODE/tasks" --typefilter vzdump --limit 1 --output-format json 2>/dev/null | jq -r '.[0].upid // empty')
         [[ -n $upid ]] && pvesh get "/nodes/$NODE/tasks/$upid/log" --limit 60 --output-format json 2>/dev/null | jq -r '.[].t' | tail -n 30 ;;
-      internet) sec "Internet"; ping -c3 -W2 1.1.1.1 2>&1 | tail -n 3; ip route | head -n 5 ;;
-      ha) sec "Home Assistant (VM 100)"; qm status 100; curl -s -o /dev/null -w 'HTTP %{http_code}\n' -m5 http://192.168.0.219:8123/manifest.json ;;
+      internet) sec "Internet"; ping -c3 -W2 "$PING_HOST" 2>&1 | tail -n 3; ip route | head -n 5 ;;
+      ha) sec "Home Assistant${HA_GUEST:+ (guest $HA_GUEST)}"; [[ -n $HA_GUEST ]] && { qm status "$HA_GUEST" 2>/dev/null || pct status "$HA_GUEST"; }
+          [[ -n $HA_URL ]] && curl -s -o /dev/null -w 'HTTP %{http_code}\n' -m5 "$HA_URL/manifest.json" ;;
       cpu_temp) sec "Temperaturi"; sensors 2>/dev/null | head -n 30 ;;
       swap|mem|oom) : ;;   # deja in sectiunile Host / OOM
     esac
@@ -111,8 +108,7 @@ build_context 2>&1 | redact | head -c $MAX_CONTEXT > "$WORK/context.txt"
 ACTIONS=$("$DIR/runbook.sh" list)
 
 cat > "$WORK/prompt.txt" <<EOF
-Esti analistul unui homelab (Proxmox VE pe un Dell OptiPlex cu 32 GB RAM; Home Assistant in VM 100,
-Frigate NVR in VM 111, restul in LXC-uri). Mai jos ai raportul verificarii de dimineata si contextul
+Esti analistul unui homelab ($HOMELAB_DESC). Mai jos ai raportul verificarii de dimineata si contextul
 strans automat de pe host.
 
 REGULI:
@@ -151,7 +147,7 @@ EOF
 
 if (( DRY )); then cat "$WORK/prompt.txt"; exit 0; fi
 
-# ---------- rulare agy in LXC 112 (fara acces la nimic altceva) ----------
+# ---------- rulare agy in LXC $AGY_CT (fara acces la nimic altceva) ----------
 IN=/home/agy/inbox
 pct exec $AGY_CT -- install -d -o root -g root -m 0755 "$IN"
 pct exec $AGY_CT -- install -d -o agy -g agy -m 0700 /home/agy/work/homelab

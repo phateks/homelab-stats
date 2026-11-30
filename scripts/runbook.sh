@@ -14,27 +14,26 @@
 #   runbook.sh listen                    # asculta aprobari pe MQTT (rulat de systemd)
 set -u
 export LC_ALL=C
-DIR=/opt/homelab-check
+DIR=${HOMELAB_DIR:-/opt/homelab-check}
+. "$DIR/lib.sh"
 STATE=/var/lib/homelab-check
 PENDING=$STATE/pending
 LOG=/var/log/homelab-check/actions.jsonl
-MQTT_CT=104
-MQTT_U=$(cat "$DIR/mqtt.user" 2>/dev/null || echo homelab)
-MQTT_P=$(cat "$DIR/mqtt.pass" 2>/dev/null)
 PENDING_TTL_H=24
 mkdir -p "$PENDING" "$(dirname "$LOG")"
 
 # ---------- lista alba ----------
 # actiune|politica|argument|descriere
-ACTIONS='start_guest|safe|vmid|Porneste un guest oprit care are onboot=1
-restart_z2m|safe|-|Reporneste serviciul Zigbee2MQTT (LXC 105)
-restart_guest|approve|vmid|Reporneste un VM/LXC (reboot)
-restart_mqtt|approve|-|Reporneste brokerul MQTT (LXC 104) - afecteaza tot ce foloseste MQTT
-test|approve|-|Actiune de test: nu face nimic, verifica fluxul de aprobare
+# restart_z2m / restart_mqtt exista doar daca Z2M_GUEST / MQTT_CT sunt setate in config.env.
+ACTIONS="start_guest|safe|vmid|Porneste un guest oprit care are onboot=1
+${Z2M_GUEST:+restart_z2m|safe|-|Reporneste serviciul Zigbee2MQTT (LXC $Z2M_GUEST)
+}restart_guest|approve|vmid|Reporneste un VM/LXC (reboot)
+${MQTT_CT:+restart_mqtt|approve|-|Reporneste brokerul MQTT (LXC $MQTT_CT) - afecteaza tot ce foloseste MQTT
+}test|approve|-|Actiune de test: nu face nimic, verifica fluxul de aprobare
 update_ct|approve|upd|Actualizeaza un container: snapshot inainte, apoi update aplicatie + pachete
 rollback_ct|approve|vmid|Revine un container la ultimul snapshot facut inainte de update
 update_host|approve|-|Actualizeaza Proxmox (apt dist-upgrade), fara restart
-reboot_host|approve|-|Reporneste Proxmox: HA, Frigate si restul sunt oprite cateva minute'
+reboot_host|approve|-|Reporneste Proxmox: toate VM-urile si containerele sunt oprite cateva minute"
 
 policy_of(){ awk -F'|' -v a="$1" '$1==a{print $2}' <<<"$ACTIONS"; }
 argtype_of(){ awk -F'|' -v a="$1" '$1==a{print $3}' <<<"$ACTIONS"; }
@@ -46,7 +45,7 @@ now(){ date -Is; }
 mqtt_pub(){ # topic, payload pe stdin; $2=retain (1/0)
   [[ -n $MQTT_P ]] || return 0
   local r=(); [[ ${2:-0} == 1 ]] && r=(-r)
-  pct exec $MQTT_CT -- mosquitto_pub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" "${r[@]}" -t "$1" -s
+  mqtt_run mosquitto_pub "${r[@]}" -t "$1" -s
 }
 
 guest_kind(){ # vmid -> qemu | lxc | (gol)
@@ -71,7 +70,7 @@ validate(){ # action arg
     [[ $(guest_status "$arg") != running ]] || die "guest $arg ruleaza deja"
     [[ $(guest_onboot "$arg") == 1 ]] || die "guest $arg nu are onboot=1; nu il pornesc automat"
   fi
-  if [[ $a == restart_guest && $arg == 112 ]]; then die "nu repornesc LXC 112 (agy) prin runbook"; fi
+  if [[ $a == restart_guest && -n $AGY_CT && $arg == "$AGY_CT" ]]; then die "nu repornesc LXC $AGY_CT (agy) prin runbook"; fi
   if [[ $a == rollback_ct ]]; then
     pct config "$arg" >/dev/null 2>&1 || die "rollback_ct: $arg nu e container"
     [[ -n $(last_preupdate "$arg") ]] || die "rollback_ct: containerul $arg nu are snapshot pre-update"
@@ -98,8 +97,8 @@ execute(){ # action arg -> stdout = rezultat
                    sleep 5; echo "status: $(guest_status "$arg")" ;;
     restart_guest) if [[ $(guest_kind "$arg") == qemu ]]; then qm reboot "$arg" --timeout 120; else pct reboot "$arg" --timeout 120; fi
                    echo "status: $(guest_status "$arg")" ;;
-    restart_z2m)   pct exec 105 -- systemctl restart zigbee2mqtt && sleep 5 && pct exec 105 -- systemctl is-active zigbee2mqtt ;;
-    restart_mqtt)  pct exec 104 -- systemctl restart mosquitto && sleep 3 && pct exec 104 -- systemctl is-active mosquitto ;;
+    restart_z2m)   pct exec "$Z2M_GUEST" -- systemctl restart "$Z2M_SERVICE" && sleep 5 && pct exec "$Z2M_GUEST" -- systemctl is-active "$Z2M_SERVICE" ;;
+    restart_mqtt)  pct exec "$MQTT_CT" -- systemctl restart "$MQTT_SERVICE" && sleep 3 && pct exec "$MQTT_CT" -- systemctl is-active "$MQTT_SERVICE" ;;
     test)          echo "test ok (nicio schimbare)" ;;
     update_ct)     start_bg update "$arg" "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
     update_host)   start_bg update host "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
@@ -236,7 +235,9 @@ cmd_listen(){
   publish
   # Fiecare mesaj: {"id":"...","decision":"approve|ignore"}. Doar propunerile existente pot fi decise.
   # homelab/actions/request: {"action":"update_ct","arg":"101"} din card -> propunere (validata ca orice alta)
-  pct exec $MQTT_CT -- mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -v -t homelab/actions/cmd -t homelab/actions/request | while IFS=" " read -r topic line; do
+  # la restart, abonatul din containerul MQTT poate ramane orfan; il opresc inainte sa pornesc altul
+  [[ -n $MQTT_CT ]] && pct exec "$MQTT_CT" -- pkill -f 'mosquitto_sub .*homelab/actions/cmd' 2>/dev/null
+  mqtt_run mosquitto_sub -v -t homelab/actions/cmd -t homelab/actions/request | while IFS=" " read -r topic line; do
     if [[ $topic == homelab/actions/request ]]; then
       act=$(jq -r '.action // empty' <<<"$line" 2>/dev/null); arg=$(jq -r '.arg // empty' <<<"$line" 2>/dev/null)
       [[ $act =~ ^[a-z_]{1,20}$ && $arg =~ ^[a-z0-9]{0,6}$ ]] || continue

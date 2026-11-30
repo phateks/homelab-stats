@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.4.0] - 2026-11-30
+### Added
+- `scripts/install.sh`: installs or updates homelab-check on any Proxmox VE host (scripts, config, systemd units, first check); detects the MQTT, Zigbee2MQTT and Home Assistant guests on the first install and keeps an existing config.
+- `/opt/homelab-check/config.env` (template `scripts/config.env.example`) replaces the values hard-coded in the scripts; an empty setting turns its check or action off.
+- Update discovery: every running LXC is included automatically (community-scripts containers with their `update`, others with apt); explicit rules in `UPDATE_COMPONENTS`, exclusions in `UPDATES_EXCLUDE`.
+- Card: discovered containers (`app_known: false`) get the Update button when they have packages to install.
+### Changed
+- Root-cause grouping is built from the config (Frigate, Zigbee2MQTT, broker, Home Assistant guests).
+- `restart_z2m` / `restart_mqtt` exist only when their container is configured.
+### Fixed
+- A package repository that doesn't answer no longer blocks the daily check (90 s limit, noted in the report).
+- The approvals listener stops orphaned MQTT subscribers left from a previous run.
+
 ## [1.3.0] - 2026-11-30
 ### Added
 - Auto-detection for other setups: the Proxmox VE node (any name), UniFi gateways (busiest = main, next = second site) and WAN latency from the gateway or the Ping integration. For each tile field the card uses the config value, then the built-in default if it exists, then what it finds.

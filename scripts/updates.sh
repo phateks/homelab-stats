@@ -13,25 +13,35 @@
 #   notify doar informare (Frigate: update manual, configurarea se schimba intre versiuni)
 set -u
 export LC_ALL=C
-NODE=$(hostname)
-FRIGATE=http://192.168.0.185:5000
+DIR=${HOMELAB_DIR:-/opt/homelab-check}
+. "$DIR/lib.sh"
 
-# id|nume|metoda|serviciu|versiune instalata|ultima versiune
-COMPONENTS='host|Proxmox VE|host|-|dpkg:pve-manager|apt:pve-manager
-101|ESPHome|cs|esphome-device-builder|esphome|gh:esphome/esphome
-102|cloudflared|apt|cloudflared|dpkg:cloudflared|apt:cloudflared
-104|Mosquitto|cs|mosquitto|dpkg:mosquitto|apt:mosquitto
-105|Zigbee2MQTT|cs|zigbee2mqtt|pkgjson:/opt/zigbee2mqtt|gh:Koenkk/zigbee2mqtt
-106|Node-RED|cs|nodered|npm:node-red|gh:node-red/node-red
-107|qBittorrent|cs|qbittorrent-nox|qbit|gh:qbittorrent/qBittorrent
-108|Jellyfin|cs|jellyfin|dpkg:jellyfin-server|apt:jellyfin-server
-109|ebusd|deb|ebusd|dpkg:ebusd|gh:john30/ebusd
-110|Heimdall|cs|heimdall|file:/root/.heimdall /opt/Heimdall-Dashboard_version.txt|gh:linuxserver/Heimdall
-112|agy|agy|-|agy|-
-111|Frigate|notify|-|frigate|gh:blakeblackshear/frigate'
-
-# Containere cu foldere montate din host: Proxmox nu le poate face snapshot -> update direct, fara rollback.
-NO_SNAPSHOT="107 108"
+# Ce se actualizeaza:
+#   - host (Proxmox) mereu;
+#   - regulile explicite din config.env (UPDATE_COMPONENTS), una pe linie:
+#       id|nume|metoda|serviciu|versiune instalata|ultima versiune
+#     ex: 105|Zigbee2MQTT|cs|zigbee2mqtt|pkgjson:/opt/zigbee2mqtt|gh:Koenkk/zigbee2mqtt
+#   - (UPDATES_DISCOVER=1) restul containerelor pornite: cele facute cu community-scripts
+#     (au comanda `update`) primesc metoda cs, celelalte apt. Versiunea aplicatiei lor nu
+#     se compara cu GitHub (app_known=false), asa ca butonul apare cand au pachete de instalat.
+#   - UPDATES_EXCLUDE: id-uri lasate deoparte (ex. un LXC pe care nu-l vrei actualizat).
+discover(){
+  [[ $UPDATES_DISCOVER == 1 ]] || return 0
+  local known=" $(awk -F'|' '{print $1}' <<<"$UPDATE_COMPONENTS" | tr '\n' ' ') $UPDATES_EXCLUDE "
+  local id name slug
+  for id in $(pct list 2>/dev/null | awk 'NR>1 && $2=="running"{print $1}'); do
+    [[ $known == *" $id "* ]] && continue
+    name=$(pct config "$id" | awk '/^hostname:/{print $2}')
+    slug=$(pct exec "$id" -- sh -c 'test -x /usr/bin/update || exit 0
+      s=$(grep -m1 -o "SCRIPT_SLUG=\"[^\"]*\"" /usr/bin/update | cut -d\" -f2)
+      [ -n "$s" ] || s=$(grep -m1 -oE "ct/[A-Za-z0-9_-]+\.sh" /usr/bin/update | sed "s|ct/||; s|\.sh||")
+      echo "$s"' 2>/dev/null)
+    if [[ -n $slug ]]; then echo "$id|$name|cs|-|csver:$slug|-"; else echo "$id|$name|apt|-|-|-"; fi
+  done
+}
+DISCOVERED=$(discover)
+COMPONENTS=$(printf '%s\n' 'host|Proxmox VE|host|-|dpkg:pve-manager|apt:pve-manager' "$UPDATE_COMPONENTS" "$DISCOVERED" | grep -v '^[[:space:]]*$' | grep -v '^#' | awk -F'|' '!seen[$1]++')
+DISCOVERED_IDS=" $(awk -F'|' '{print $1}' <<<"$DISCOVERED" | tr '\n' ' ') "
 
 field(){ awk -F'|' -v id="$1" -v n="$2" '$1==id{print $n}' <<<"$COMPONENTS"; }
 in_guest(){ # id cmd...
@@ -49,8 +59,9 @@ installed_version(){ # id spec
     file:*)    in_guest "$id" "cat ${spec#file:} 2>/dev/null | head -n1" ;;  # prima cale existenta castiga
     esphome)   in_guest "$id" "(/opt/esphome/.venv/bin/esphome version 2>/dev/null || esphome version 2>/dev/null) | awk '{print \$2}'" ;;
     qbit)      in_guest "$id" "(/opt/qbittorrent/qbittorrent-nox --version 2>/dev/null || qbittorrent-nox --version 2>/dev/null) | awk '{print \$2}'" ;;
-    agy)       pct exec 112 -- su - agy -c '~/.local/bin/agy --version' 2>/dev/null | head -n1 ;;
-    frigate)   curl -s -m5 "$FRIGATE/api/version" | cut -d- -f1 ;;
+    agy)       pct exec "$id" -- su - agy -c '~/.local/bin/agy --version' 2>/dev/null | head -n1 ;;
+    frigate)   [[ -n $FRIGATE_URL ]] && curl -s -m5 "$FRIGATE_URL/api/version" | cut -d- -f1 ;;
+    csver:*)   in_guest "$id" "cat /root/.${spec#csver:} /opt/${spec#csver:}_version.txt 2>/dev/null | head -n1" ;;
   esac
 }
 
@@ -75,8 +86,11 @@ cmd_check(){
     fi
     local apt_n=0 sec_n=0 inst latest app=false reboot=false note=""
     if [[ $method != notify ]]; then
-      in_guest "$id" "DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null 2>&1"
-      local up; up=$(in_guest "$id" "apt list --upgradable 2>/dev/null | tail -n +2")
+      # un repo care nu raspunde nu are voie sa blocheze verificarea de dimineata
+      if ! in_guest "$id" "DEBIAN_FRONTEND=noninteractive timeout 90 apt-get update -qq -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 >/dev/null 2>&1"; then
+        note="lista de pachete nu s-a putut actualiza (repo lent sau indisponibil)"
+      fi
+      local up; up=$(in_guest "$id" "timeout 60 apt list --upgradable 2>/dev/null | tail -n +2")
       apt_n=$(grep -c . <<<"$up"); sec_n=$(grep -c -- '-security' <<<"$up")
     fi
     inst=$(installed_version "$id" "$vspec" | head -n1 | tr -d '\r')
@@ -89,10 +103,11 @@ cmd_check(){
       grep -qE 'proxmox-kernel-[0-9]' <<<"$up" && note="${note:+$note; }kernel nou disponibil"
     fi
     [[ $method == notify && $app == true ]] && note="update manual (docker-compose in VM)"
+    local known=true; [[ $DISCOVERED_IDS == *" $id "* ]] && known=false
     out+=("$(jq -nc --arg id "$id" --arg n "$name" --arg m "$method" --arg i "$inst" --arg l "$latest" \
-      --argjson app $app --argjson apt "$apt_n" --argjson sec "$sec_n" --argjson rb $reboot --arg note "$note" \
+      --argjson app $app --argjson apt "$apt_n" --argjson sec "$sec_n" --argjson rb $reboot --arg note "$note" --argjson known $known \
       '{id:$id,name:$n,method:$m,status:"ok",installed:$i,latest:$l,app_update:$app,apt:$apt,security:$sec,reboot_needed:$rb,note:$note,
-        has_update:($app or $apt > 0)}')")
+        has_update:($app or $apt > 0)} + (if $known then {} else {app_known:false} end)')")
   done <<<"$COMPONENTS"
   printf '%s\n' "${out[@]}" | jq -sc .
 }
@@ -163,7 +178,7 @@ cmd_do(){
             url="https://github.com/john30/ebusd/releases/download/$tag/ebusd-${tag}_amd64-${codename}${variant}.deb"
             in_guest "$id" "cd /tmp && curl -fsSL -o ebusd.deb '$url' && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -o Dpkg::Options::=--force-confold ./ebusd.deb; rm -f /tmp/ebusd.deb" || rc=$?
           else echo "ebusd e deja la ultima versiune ($tag)"; fi ;;
-    agy)  pct exec 112 -- su - agy -c '~/.local/bin/agy update' 2>&1 | tail -n 3
+    agy)  pct exec "$id" -- su - agy -c '~/.local/bin/agy update' 2>&1 | tail -n 3
           apt_upgrade "$id" || rc=$? ;;
   esac
   if (( rc == 0 )) && ! wait_service "$id" "$svc"; then echo "eroare: serviciul $svc nu ruleaza dupa update"; rc=3; fi

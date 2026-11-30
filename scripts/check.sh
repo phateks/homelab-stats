@@ -3,23 +3,17 @@
 # Scrie /var/log/homelab-check/AAAA-LL-ZZ.json (+ latest.json) si publica pe MQTT
 # (retained) -> HA il vede prin MQTT discovery ca sensor.homelab_status.
 # Parola MQTT se citeste din /opt/homelab-check/mqtt.pass (chmod 600). Fara ea, nu publica.
+# Setarile (HA, Frigate, Zigbee2MQTT, broker MQTT, praguri) sunt in config.env.
 set -u
 export LC_ALL=C
-DIR=/opt/homelab-check
-OUT=/var/log/homelab-check
-HA=http://192.168.0.219:8123
-FRIGATE=http://192.168.0.185:5000
-MQTT_CT=104
-MQTT_U=$(cat "$DIR/mqtt.user" 2>/dev/null || echo homelab)
-MQTT_P=$(cat "$DIR/mqtt.pass" 2>/dev/null)
-WARN_PCT=85
-CRIT_PCT=95
+DIR=${HOMELAB_DIR:-/opt/homelab-check}
+. "$DIR/lib.sh"
 mkdir -p "$OUT"
 
 C=()
 add(){ C+=("$(jq -nc --arg id "$1" --arg t "$2" --arg s "$3" --arg v "$4" --arg d "${5:-}" '{id:$id,title:$t,status:$s,value:$v,detail:$d}')"); }
 lvl(){ if (( $1 >= CRIT_PCT )); then echo crit; elif (( $1 >= WARN_PCT )); then echo warn; else echo ok; fi; }
-mqtt_pub(){ pct exec $MQTT_CT -- mosquitto_pub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -r -t "$1" -s; }
+mqtt_pub(){ mqtt_run mosquitto_pub -r -t "$1" -s; }
 
 # --- Guest-uri: oprit + onboot=1 => critic
 for id in $(qm list | awk 'NR>1{print $1}'); do
@@ -62,7 +56,7 @@ done
 
 # --- Temperatura CPU
 t=$(sensors 2>/dev/null | awk '/^Package id 0/{gsub(/[+°C]/,"",$4); print int($4)}')
-if [[ -n $t ]]; then st=ok; (( t >= 74 )) && st=warn; (( t >= 80 )) && st=crit; add cpu_temp "Temperatura CPU" "$st" "${t}°C"; fi
+if [[ -n $t ]]; then st=ok; (( t >= CPU_TEMP_WARN )) && st=warn; (( t >= CPU_TEMP_CRIT )) && st=crit; add cpu_temp "Temperatura CPU" "$st" "${t}°C"; fi
 
 # --- Unitati systemd cazute
 f=$(systemctl --failed --no-legend --plain | awk '{print $1}' | tr '\n' ' ' | sed 's/ $//')
@@ -80,24 +74,27 @@ if [[ -n $vz && $vz != null ]]; then
 else add vzdump "Ultimul backup" warn "niciunul"; fi
 
 # --- Internet
-pg=$(ping -c3 -W2 -q 1.1.1.1 2>/dev/null | awk -F/ '/rtt/{print int($5)}')
+pg=$(ping -c3 -W2 -q "$PING_HOST" 2>/dev/null | awk -F/ '/rtt/{print int($5)}')
 if [[ -z $pg ]]; then add internet "Internet" crit "offline"
 else st=ok; (( pg > 100 )) && st=warn; add internet "Internet" "$st" "${pg} ms"; fi
 
 # --- Home Assistant
-hc=$(curl -s -o /dev/null -w '%{http_code}' -m5 "$HA/manifest.json")
-st=ok; [[ $hc != 200 ]] && st=crit; add ha "Home Assistant" "$st" "HTTP $hc"
+if [[ -n $HA_URL ]]; then
+  hc=$(curl -s -o /dev/null -w '%{http_code}' -m5 "$HA_URL/manifest.json")
+  st=ok; [[ $hc != 200 ]] && st=crit; add ha "Home Assistant" "$st" "HTTP $hc"
+fi
 
 # --- Zigbee2MQTT (prin broker)
-if [[ -n $MQTT_P ]]; then
-  z=$(pct exec $MQTT_CT -- timeout 4 mosquitto_sub -h 127.0.0.1 -u "$MQTT_U" -P "$MQTT_P" -C 1 -t zigbee2mqtt/bridge/state 2>/dev/null)
+if [[ -n $MQTT_P && -n $Z2M_TOPIC ]]; then
+  z=$(mqtt_run mosquitto_sub -C 1 -W 4 -t "$Z2M_TOPIC/bridge/state" 2>/dev/null)
   if [[ -z $z ]]; then add z2m "Zigbee2MQTT" crit "fara raspuns" "broker sau bridge indisponibil"
   else zs=$(jq -r '.state? // .' <<<"$z" 2>/dev/null); st=ok; [[ $zs != online ]] && st=crit; add z2m "Zigbee2MQTT" "$st" "$zs"; fi
 fi
 
 # --- Frigate
-fs=$(curl -s -m5 "$FRIGATE/api/stats")
-if [[ -z $fs ]]; then add frigate "Frigate" crit "nu raspunde"
+fs=""; [[ -n $FRIGATE_URL ]] && fs=$(curl -s -m5 "$FRIGATE_URL/api/stats")
+if [[ -z $FRIGATE_URL ]]; then :
+elif [[ -z $fs ]]; then add frigate "Frigate" crit "nu raspunde"
 else
   add frigate "Frigate" ok "online"
   while read -r cam fps; do
@@ -111,8 +108,8 @@ else
 fi
 
 # --- LVM thin pool (unde stau discurile si snapshot-urile)
-tp=$(lvs --noheadings -o data_percent pve/data 2>/dev/null | tr -d ' ' | cut -d. -f1)
-if [[ -n $tp ]]; then add lvm_thin "Thin pool local-lvm" "$(lvl "$tp")" "$tp%" "discuri + snapshot-uri"; fi
+tp=""; [[ -n $THIN_POOL ]] && tp=$(lvs --noheadings -o data_percent "$THIN_POOL" 2>/dev/null | tr -d ' ' | cut -d. -f1)
+if [[ -n $tp ]]; then add lvm_thin "Thin pool ${THIN_POOL#*/}" "$(lvl "$tp")" "$tp%" "discuri + snapshot-uri"; fi
 
 # --- Update-uri (informativ, nu intra in probleme)
 UPD=$("$DIR/updates.sh" check 2>/dev/null)
@@ -122,13 +119,15 @@ UPD=$("$DIR/updates.sh" check 2>/dev/null)
 # Grupare dupa cauza: o problema are "parent" daca ceva de care depinde e si el cazut
 # (ex. camerele depind de Frigate, Frigate de VM 111). Cardul si notificarea arata doar
 # cauzele, cu efectele dedesubt; n_crit/n_warn numara doar cauzele.
-J=$(printf '%s\n' "${C[@]}" | jq -sc --arg ts "$(date -Is)" '
+g(){ [[ -n $1 ]] && echo "guest_$1"; }
+J=$(printf '%s\n' "${C[@]}" | jq -sc --arg ts "$(date -Is)" \
+  --arg fg "$(g "$FRIGATE_GUEST")" --arg zg "$(g "$Z2M_GUEST")" --arg mg "$(g "$MQTT_CT")" --arg hg "$(g "$HA_GUEST")" '
   def deps($id):
-    if ($id|startswith("cam_")) or ($id|startswith("det_")) or $id=="frigate_disk" then ["frigate","guest_111"]
-    elif $id=="frigate" then ["guest_111"]
-    elif $id=="z2m" then ["guest_105","guest_104"]
-    elif $id=="ha" then ["guest_100"]
-    else [] end;
+    (if ($id|startswith("cam_")) or ($id|startswith("det_")) or $id=="frigate_disk" then ["frigate",$fg]
+    elif $id=="frigate" then [$fg]
+    elif $id=="z2m" then [$zg,$mg]
+    elif $id=="ha" then [$hg]
+    else [] end) | map(select(. != ""));
   (map({key:.id,value:.status})|from_entries) as $st
   | def parent($id): [deps($id)[] | select(($st[.] // "ok") != "ok")][0];
     def root($id): parent($id) as $p | if $p == null then $id else root($p) end;
