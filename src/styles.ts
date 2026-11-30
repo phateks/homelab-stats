@@ -77,6 +77,12 @@ export const shared = css`
 
   /* problems */
   .probs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .tile-hit { cursor: pointer; border-radius: var(--hc-radius-sm, 14px); min-width: 0; display: flex; }
+  .tile-hit > .tile { flex: 1; min-width: 0; }
+  .tile-hit:hover > .tile { filter: brightness(1.12); }
+  .tile-hit:focus-visible { outline: 2px solid var(--hc-accent); outline-offset: 2px; }
+  .prob-hit { cursor: pointer; }
+  .vd.ok { color: var(--hc-ok); } .vd.warn { color: var(--hc-warn); } .vd.crit { color: var(--hc-crit); }
   .verdict { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px;
     border: 1px solid color-mix(in srgb, var(--vc) 45%, transparent); background: color-mix(in srgb, var(--vc) 12%, transparent); --vc: var(--hc-ok); }
   .verdict.warn { --vc: var(--hc-warn); }

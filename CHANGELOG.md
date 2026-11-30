@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.2.4] - 2026-11-30
+### Added
+- Each tile opens its own window: Internet (WAN latency per provider, 24h chart, morning check), Proxmox (node, sortable guest table with details and restart/start via approval, storage), UCG Ultra and Dobro (firmware with Update button, restart, CPU, RAM, temperature, uptime, ports, WiFi networks, other devices on the site).
+- Morning check verdict in the card header and popup ("Verificarea de dimineață: trecută"), passive phone notification when the morning check passes.
+### Changed
+- Header, badge, blocks and footer open the general window; problem rows open the window of their tile.
+- UniFi devices of the remote site are labelled with the site name (e.g. "Dobro · U6+").
+- An agy analysis older than the latest report is dimmed and marked as possibly outdated.
+
 ## [1.2.3] - 2026-11-30
 ### Changed
 - Approved updates queue up and run one after another instead of being refused while another update runs.

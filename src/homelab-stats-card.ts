@@ -23,6 +23,7 @@ import {
 } from "./render";
 import "./dialog";
 import type { HomelabStatsDialog, DialogTab } from "./dialog";
+import type { DetailView } from "./details";
 
 /* eslint-disable no-console */
 console.info(
@@ -418,7 +419,7 @@ export class HomelabStatsCard extends LitElement {
   }
 
   // ---------- dialog ----------
-  private openDialog(tab: DialogTab, ev?: Event) {
+  private openDialog(tab: DialogTab, ev?: Event, view: DetailView | "" = "") {
     ev?.stopPropagation();
     if (!this.model) return;
     if (!this.dialog) {
@@ -432,7 +433,9 @@ export class HomelabStatsCard extends LitElement {
     }
     this.dialog.hass = this.hass;
     this.dialog.model = this.model;
+    this.dialog.config = this.config;
     this.dialog.tab = tab;
+    this.dialog.view = view;
     this.dialog.light = this.hasAttribute("light");
   }
 
@@ -448,12 +451,17 @@ export class HomelabStatsCard extends LitElement {
           <div class="title-col">
             <span class="title-text">${m.title}</span>
             <span class="title-sub ${!r || m.reportWhen.stale ? "stale" : ""}"
-              >${r ? `verificare zilnică ${m.reportWhen.text}` : "fără raport zilnic"}</span
+              >${r ? (() => { const v = reportVerdict(r); return html`${v.name}: <span class="vd ${v.sev}">${v.short}</span> · ${m.reportWhen.text}`; })() : "fără raport zilnic"}</span
             >
           </div>
           ${this.renderBadge(m)}
         </div>
-        <div class="tiles">${m.tiles.map((t) => tileTpl(t, t.spark ? this.sparks[t.spark] : undefined))}</div>
+        <div class="tiles">${m.tiles.map(
+          (t) => html`<div class="tile-hit" role="button" tabindex="0" aria-label=${`${t.label}: detalii`}
+            @click=${(e: Event) => this.openDialog("live", e, t.key as DetailView)}
+            @keydown=${(e: KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") this.openDialog("live", e, t.key as DetailView); }}
+          >${tileTpl(t, t.spark ? this.sparks[t.spark] : undefined)}</div>`
+        )}</div>
         <div class="fill">${this.renderBlocks(m)}</div>
         <div class="footer">
           <span>${m.guests.length ? `${m.guests.filter((g) => g.on).length}/${m.guests.length} guest-uri pornite` : ""}</span>
@@ -557,7 +565,11 @@ export class HomelabStatsCard extends LitElement {
   private problemsBlock(problems: Check[]): TemplateResult {
     return html`<div class="blk problems" data-k="problems" @click=${(e: Event) => this.openDialog("problems", e)}>
       <div class="probs">
-        ${problems.map((p) => problemTpl(p))}
+        ${problems.map((p) =>
+          p.view
+            ? html`<div class="prob-hit" @click=${(e: Event) => this.openDialog("problems", e, p.view as DetailView)}>${problemTpl(p)}</div>`
+            : problemTpl(p)
+        )}
         <div class="prob-more" hidden><span class="pm-txt"></span><span>vezi toate ›</span></div>
       </div>
     </div>`;

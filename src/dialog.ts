@@ -5,7 +5,8 @@ import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
 import { agyTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
-import { isActionable, worst } from "./types";
+import { HomelabCardConfig, isActionable, worst } from "./types";
+import { DETAIL_ICONS, DETAIL_TITLES, DetailView, detailSub, detailView, internetHistoryIds } from "./details";
 
 export type DialogTab = "live" | "problems" | "history" | "actions";
 
@@ -19,6 +20,13 @@ export class HomelabStatsDialog extends LitElement {
   @property({ attribute: false }) public model!: Model;
   @property({ reflect: true, type: Boolean }) public light = false;
   @state() public tab: DialogTab = "live";
+  @property({ attribute: false }) public config: HomelabCardConfig = { type: "" } as HomelabCardConfig;
+  /** When set, the dialog shows one tile's window instead of the tabs. */
+  @state() public view: DetailView | "" = "";
+  @state() private expanded = "";
+  @state() private pressed: Set<string> = new Set();
+  @state() private hist: Record<string, number[]> = {};
+  private histFor = "";
   @state() private sent: Record<string, string> = {};
   @state() private requested: Set<string> = new Set();
 
@@ -92,6 +100,52 @@ export class HomelabStatsDialog extends LitElement {
         background: color-mix(in srgb, var(--hc-warn) 9%, transparent);
         border: 1px solid color-mix(in srgb, var(--hc-warn) 35%, transparent);
       }
+      .detail .dgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; }
+      .dm { background: var(--hc-surface); border-radius: 11px; padding: 8px 10px; display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .dm-l { font-size: 11.5px; color: var(--hc-sub); }
+      .dm-v { font-size: 17px; font-weight: 600; color: var(--hc-title); }
+      .dm-v.ok { color: var(--hc-ok); } .dm-v.warn { color: var(--hc-warn); } .dm-v.crit { color: var(--hc-crit); }
+      .dm-s { font-size: 11px; color: var(--hc-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .drow { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; padding: 6px 2px; border-bottom: 1px solid var(--hc-line); }
+      .drow > span:last-child { text-align: right; }
+      .pill { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--hc-surface-hi); white-space: nowrap; }
+      .pill.ok { color: var(--hc-ok); background: color-mix(in srgb, var(--hc-ok) 14%, transparent); }
+      .pill.warn { color: var(--hc-warn); background: color-mix(in srgb, var(--hc-warn) 14%, transparent); }
+      .pill.crit { color: var(--hc-crit); background: color-mix(in srgb, var(--hc-crit) 14%, transparent); }
+      .fw { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; }
+      .fw > span:first-child { margin-right: auto; }
+      .dchart { width: 100%; height: 80px; background: var(--hc-surface); border-radius: 11px; }
+      .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--hc-sub); align-items: center; }
+      .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+      .gtable { display: flex; flex-direction: column; }
+      .gh, .gr { display: grid; grid-template-columns: 42px minmax(0, 1fr) 52px 52px 52px; gap: 6px; align-items: center; font-size: 12.5px; padding: 6px 2px; }
+      .gh { color: var(--hc-sub); font-size: 11.5px; border-bottom: 1px solid var(--hc-line); }
+      .gh .th { font: inherit; color: inherit; background: none; border: none; padding: 0; cursor: pointer; text-align: left; }
+      .gh .th.on { color: var(--hc-accent); }
+      .gr { border-bottom: 1px solid var(--hc-line); cursor: pointer; }
+      .gr:hover, .gr.open { background: var(--hc-surface); }
+      .gr.off { color: var(--hc-sub); }
+      .gr .warn { color: var(--hc-warn); }
+      .gid { color: var(--hc-sub); }
+      .gname { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .gname .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--hc-ok); }
+      .gname .dot.crit { background: var(--hc-crit); }
+      .gk { font-size: 10.5px; color: var(--hc-sub); }
+      .gx { padding: 4px 10px 10px 50px; background: var(--hc-surface); border-bottom: 1px solid var(--hc-line); }
+      .gx-act { display: flex; gap: 10px; align-items: center; margin-top: 8px; }
+      .dcols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px 18px; }
+      @container hs-dialog (min-width: 700px) { .dcols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+      .dsec { display: flex; flex-direction: column; min-width: 0; }
+      .dbars { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px 14px; }
+      .dbar-h { display: flex; justify-content: space-between; font-size: 12px; }
+      .to-general {
+        font: inherit; font-size: 12.5px; font-weight: 600; color: var(--hc-accent); background: none; border: none;
+        display: flex; align-items: center; gap: 6px; padding: 8px 2px 0; cursor: pointer; align-self: flex-end;
+      }
+      @media (max-width: 640px) {
+        .gh, .gr { grid-template-columns: 34px minmax(0, 1fr) 44px 44px 44px; }
+        .gx { padding-left: 12px; }
+      }
       @media (max-width: 640px) {
         .hrow { grid-template-columns: 8px 64px minmax(0, 1fr) minmax(0, 0.8fr); }
         .hrow-res { display: none; }
@@ -114,9 +168,106 @@ export class HomelabStatsDialog extends LitElement {
     this.dispatchEvent(new CustomEvent("closed"));
   }
 
+  protected updated(): void {
+    if (this.view === "internet" && this.histFor !== "internet") {
+      this.histFor = "internet";
+      void this.loadHistory(internetHistoryIds(this.hass, this.config));
+    }
+  }
+
+  private async loadHistory(ids: string[]) {
+    try {
+      const res = await this.hass.callWS<Record<string, Array<{ s: string }>>>({
+        type: "history/history_during_period",
+        start_time: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
+        entity_ids: ids,
+        minimal_response: true,
+        no_attributes: true,
+        significant_changes_only: false,
+      });
+      const out: Record<string, number[]> = {};
+      for (const id of ids) {
+        const v = (res[id] ?? []).map((p) => parseFloat(p.s)).filter((x) => !isNaN(x));
+        const n = 96;
+        out[id] = v.length <= n ? v : Array.from({ length: n }, (_, i) => {
+          const c = v.slice(Math.floor((i * v.length) / n), Math.floor(((i + 1) * v.length) / n));
+          return c.reduce((a, b) => a + b, 0) / c.length;
+        });
+      }
+      this.hist = out;
+    } catch (e) {
+      console.debug("homelab-stats-dialog: history failed", e);
+    }
+  }
+
+  private async press(entity: string, domain: "button" | "update") {
+    this.pressed = new Set([...this.pressed, entity]);
+    try {
+      await this.hass.callService(domain, domain === "button" ? "press" : "install", { entity_id: entity });
+    } catch (e) {
+      console.error("homelab-stats-dialog: press failed", e);
+      const p = new Set(this.pressed);
+      p.delete(entity);
+      this.pressed = p;
+    }
+    window.setTimeout(() => {
+      const p = new Set(this.pressed);
+      p.delete(entity);
+      this.pressed = p;
+    }, 120000);
+  }
+
+  private renderDetail(v: DetailView): TemplateResult {
+    const m = this.model;
+    return html`
+      <div class="backdrop" @click=${this.close}></div>
+      <div class="dlg sev-${m.tiles.find((t) => t.key === v)?.status ?? "ok"}" role="dialog" aria-modal="true" aria-label=${DETAIL_TITLES[v]}>
+        <div class="head">
+          <ha-icon icon=${DETAIL_ICONS[v]} style="color:var(--st)"></ha-icon>
+          <div class="grow">
+            <span class="t">${m.tiles.find((t) => t.key === v)?.label ?? DETAIL_TITLES[v]}</span>
+            <span class="sub">${detailSub(v, { hass: this.hass, config: this.config, model: m })}</span>
+          </div>
+          <button class="icon-btn" aria-label="Închide" @click=${this.close}><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+        <div class="body detail">
+          ${detailView(v, {
+            hass: this.hass,
+            config: this.config,
+            model: m,
+            history: this.hist,
+            expanded: this.expanded,
+            requested: this.requested,
+            pressed: this.pressed,
+            onExpand: (id) => { this.expanded = id; this.requestUpdate(); },
+            onRequest: (a, g) => void this.doRequest(a, g),
+            onPress: (e, d) => void this.press(e, d),
+          })}
+          <button class="to-general" @click=${(e: Event) => { e.stopPropagation(); this.view = ""; this.tab = m.pending.length ? "actions" : "problems"; }}>
+            <ha-icon icon="mdi:clipboard-text-outline"></ha-icon>Raport, acțiuni, istoric<ha-icon icon="mdi:chevron-right"></ha-icon>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private async doRequest(action: string, arg: string) {
+    const key = `${action}:${arg}`;
+    this.requested = new Set([...this.requested, key]);
+    try {
+      await requestAction(this.hass, action, arg);
+    } catch (e) {
+      console.error("homelab-stats-dialog: request failed", e);
+      const r = new Set(this.requested);
+      r.delete(key);
+      this.requested = r;
+    }
+  }
+
   protected render(): TemplateResult | typeof nothing {
     const m = this.model;
     if (!m) return nothing;
+    if (this.view) return this.renderDetail(this.view);
     const parts: string[] = [];
     if (m.nCrit) parts.push(`${m.nCrit} ${m.nCrit === 1 ? "eroare" : "erori"}`);
     if (m.nWarn) parts.push(`${m.nWarn} ${m.nWarn === 1 ? "atenționare" : "atenționări"}`);

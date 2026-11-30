@@ -15,6 +15,8 @@ export interface Check {
   effects?: string[];
   /** Where the problem comes from: computed live in the card, or the daily report. */
   source?: "live" | "report";
+  /** Tile window that shows this problem in context (live problems). */
+  view?: string;
 }
 
 export interface HistoryDay {

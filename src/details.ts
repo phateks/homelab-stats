@@ -1,0 +1,444 @@
+import { html, nothing, svg, TemplateResult } from "lit";
+import { HomeAssistant } from "custom-card-helpers";
+import { chipLabel, DEFAULTS, GatewayCfg, HomelabCardConfig, Sev } from "./types";
+import { Model, requestAction, stateLabel } from "./model";
+import { blockHead } from "./render";
+
+/** The four tile windows. Each one shows only its own data. */
+export type DetailView = "internet" | "proxmox" | "gateway" | "remote";
+
+export const DETAIL_TITLES: Record<DetailView, string> = {
+  internet: "Internet",
+  proxmox: "Proxmox",
+  gateway: "UCG Ultra",
+  remote: "Dobro",
+};
+
+export const DETAIL_ICONS: Record<DetailView, string> = {
+  internet: "mdi:web",
+  proxmox: "mdi:server",
+  gateway: "mdi:router-network",
+  remote: "mdi:office-building-marker-outline",
+};
+
+const NO_VALUE = new Set(["unavailable", "unknown", ""]);
+const OK_STATES = new Set(["connected", "online", "on"]);
+
+type Reg = Record<string, { device_id?: string; platform?: string; hidden?: boolean }>;
+type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string }>;
+
+/** Everything a detail view needs, plus the actions it can trigger. */
+export interface DetailCtx {
+  hass: HomeAssistant;
+  config: HomelabCardConfig;
+  model: Model;
+  /** 24h history for the internet latency sensors (filled by the dialog). */
+  history: Record<string, number[]>;
+  expanded: string;
+  requested: Set<string>;
+  pressed: Set<string>;
+  onExpand: (id: string) => void;
+  onRequest: (action: string, arg: string) => void;
+  onPress: (entity: string, domain: "button" | "update") => void;
+}
+
+// ---------- entity helpers ----------
+function reg(h: HomeAssistant): Reg {
+  return ((h as unknown as { entities?: Reg }).entities ?? {}) as Reg;
+}
+function devs(h: HomeAssistant): Devs {
+  return ((h as unknown as { devices?: Devs }).devices ?? {}) as Devs;
+}
+function st(h: HomeAssistant, id?: string) {
+  return id ? h.states[id] : undefined;
+}
+function num(h: HomeAssistant, id?: string): number | undefined {
+  const s = st(h, id);
+  if (!s || NO_VALUE.has(s.state)) return undefined;
+  const n = parseFloat(s.state);
+  return isNaN(n) ? undefined : n;
+}
+/** All entities on the same HA device as `id`. */
+function siblings(h: HomeAssistant, id?: string): string[] {
+  const r = reg(h);
+  const dev = id ? r[id]?.device_id : undefined;
+  if (!dev) return [];
+  return Object.keys(r).filter((e) => r[e].device_id === dev && !r[e].hidden);
+}
+function pick(ids: string[], re: RegExp): string | undefined {
+  return ids.find((e) => re.test(e));
+}
+function fmt(v: number | undefined, d = 0): string {
+  return v === undefined ? "—" : v.toFixed(d);
+}
+function temp(h: HomeAssistant, id?: string): number | undefined {
+  const t = num(h, id);
+  return t !== undefined && Math.abs(t) > 200 ? t / 1000 : t;
+}
+/** Uptime sensors come as a boot timestamp or as seconds. */
+function uptime(h: HomeAssistant, id?: string): string {
+  const s = st(h, id);
+  if (!s || NO_VALUE.has(s.state)) return "—";
+  let sec: number;
+  const n = Number(s.state);
+  if (!isNaN(n)) sec = n;
+  else {
+    const t = Date.parse(s.state);
+    if (isNaN(t)) return s.state;
+    sec = (Date.now() - t) / 1000;
+  }
+  const d = Math.floor(sec / 86400);
+  const hr = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return d ? `${d}z ${hr}h` : hr ? `${hr}h ${m}m` : `${m}m`;
+}
+function sevOf(state?: string): Sev {
+  if (!state || NO_VALUE.has(state)) return "crit";
+  return OK_STATES.has(state) ? "ok" : ["disconnected", "offline", "off"].includes(state) ? "crit" : "warn";
+}
+function pill(sev: Sev, text: string): TemplateResult {
+  return html`<span class="pill ${sev}">${text}</span>`;
+}
+function metric(label: string, value: string, sub = "", sev: Sev | "" = ""): TemplateResult {
+  return html`<div class="dm"><span class="dm-l">${label}</span><span class="dm-v ${sev}">${value}</span>${sub ? html`<span class="dm-s">${sub}</span>` : nothing}</div>`;
+}
+function row(label: TemplateResult | string, value: TemplateResult | string): TemplateResult {
+  return html`<div class="drow"><span>${label}</span><span>${value}</span></div>`;
+}
+function bar(label: string, pct: number | undefined, right: string): TemplateResult {
+  const p = Math.min(100, Math.max(0, pct ?? 0));
+  return html`<div class="dbar">
+    <div class="dbar-h"><span>${label}</span><span>${right}</span></div>
+    <div class="bar"><i style="width:${p}%" class=${p >= 90 ? "hot" : p >= 80 ? "warm" : ""}></i></div>
+  </div>`;
+}
+function cleanName(h: HomeAssistant, id: string, strip: RegExp): string {
+  const fn = (st(h, id)?.attributes.friendly_name as string | undefined) ?? id;
+  return fn.replace(strip, "").trim();
+}
+
+// ---------- internet ----------
+function latencyIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
+  const main = { ...DEFAULTS.internet, ...cfg.internet }.latency;
+  const sib = siblings(h, main).filter((e) => /_wan_latency$/.test(e) && !!h.states[e]);
+  const out = sib.length ? sib : [main];
+  if (main && !out.includes(main)) out.unshift(main);
+  return out.filter((x): x is string => !!x);
+}
+export function internetHistoryIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
+  return latencyIds(h, cfg);
+}
+
+const LINE_COLORS = ["#4fd1a5", "#6aa8ff", "#e0b25a", "#c58af9"];
+
+function latencyChart(ids: string[], hist: Record<string, number[]>): TemplateResult {
+  const series = ids.map((id) => hist[id] ?? []).filter((v) => v.length > 1);
+  if (!series.length) return html`<div class="muted">Se încarcă istoricul…</div>`;
+  const all = series.flat();
+  const max = Math.max(...all) * 1.1 || 1;
+  const W = 300, H = 60;
+  return html`<svg class="dchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Latență WAN 24h">
+    ${ids.map((id, i) => {
+      const v = hist[id] ?? [];
+      if (v.length < 2) return nothing;
+      const pts = v.map((x, j) => `${((j / (v.length - 1)) * W).toFixed(1)},${(H - (x / max) * (H - 4)).toFixed(1)}`).join(" ");
+      return svg`<polyline points=${pts} fill="none" stroke=${LINE_COLORS[i % LINE_COLORS.length]} stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>`;
+    })}
+  </svg>`;
+}
+
+function internetView(c: DetailCtx): TemplateResult {
+  const h = c.hass;
+  const inet = { ...DEFAULTS.internet, ...c.config.internet };
+  const ids = latencyIds(h, c.config);
+  const wanState = st(h, inet.status)?.state;
+  const now = ids.map((id) => num(h, id)).filter((v): v is number => v !== undefined);
+  const hist = ids.flatMap((id) => c.history[id] ?? []);
+  const avg = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : undefined;
+  const check = c.model.report?.checks.find((x) => x.id === "internet");
+  const name = (id: string) => cleanName(h, id, /\s*WAN latency$/i).replace(/^.*?\s(\S+)$/, "$1");
+  return html`
+    <div class="dgrid">
+      ${ids.map((id) => {
+        const v = num(h, id);
+        return metric(name(id), v === undefined ? "—" : `${fmt(v)} ms`, "acum", v === undefined ? "crit" : v > 100 ? "warn" : "ok");
+      })}
+      ${metric("Medie 24h", avg === undefined ? "—" : `${fmt(avg)} ms`, hist.length ? `min ${fmt(Math.min(...hist))} · max ${fmt(Math.max(...hist))}` : "")}
+    </div>
+    ${latencyChart(ids, c.history)}
+    <div class="legend">
+      ${ids.map((id, i) => html`<span><i style="background:${LINE_COLORS[i % LINE_COLORS.length]}"></i>${name(id)}</span>`)}
+      <span class="muted">ultimele 24h</span>
+    </div>
+    ${blockHead("mdi:lan-connect", "Legătura", "", "")}
+    ${row("Stare WAN", pill(sevOf(wanState), wanState && OK_STATES.has(wanState) ? "conectat" : stateLabel(wanState ?? "offline")))}
+    ${check ? row(`Verificarea de dimineață · ${check.title}`, pill(check.status, `${check.value ?? check.status}`)) : nothing}
+    ${now.length === 0 ? html`<div class="muted">Senzorii de latență nu răspund: internetul pare căzut.</div>` : nothing}
+    <div class="muted">Doar date despre legătura la internet. Detaliile routerului sunt la UCG Ultra.</div>
+  `;
+}
+
+// ---------- proxmox ----------
+interface GuestRow {
+  base: string;
+  name: string;
+  vmid: string;
+  kind: string;
+  on: boolean;
+  cpu?: number;
+  mem?: number;
+  memGb?: number;
+  disk?: number;
+  diskTxt: string;
+  up: string;
+  netIn?: number;
+  netOut?: number;
+}
+
+function guestRows(h: HomeAssistant, model: Model): GuestRow[] {
+  const d = devs(h);
+  const r = reg(h);
+  return model.guests.map((g) => {
+    const base = g.id.replace(/^binary_sensor\./, "").replace(/_status$/, "");
+    const dev = r[g.id]?.device_id;
+    const ident = (dev ? d[dev]?.identifiers ?? [] : []).map((x) => x[1]).find((x) => /_(container|qemu|vm)_\d+$/.test(x)) ?? "";
+    const m = ident.match(/_(container|qemu|vm)_(\d+)$/);
+    const du = num(h, `sensor.${base}_disk_usage`);
+    const dmax = num(h, `sensor.${base}_max_disk_usage`);
+    return {
+      base,
+      name: g.name,
+      vmid: m?.[2] ?? "",
+      kind: m ? (m[1] === "container" ? "LXC" : "VM") : "",
+      on: g.on,
+      cpu: g.cpu,
+      mem: g.mem,
+      memGb: num(h, `sensor.${base}_memory_usage`),
+      disk: du !== undefined && dmax ? (du / dmax) * 100 : undefined,
+      diskTxt: du !== undefined && dmax ? `${fmt(du, 1)} / ${fmt(dmax, 0)} GiB` : "—",
+      up: uptime(h, `sensor.${base}_uptime`),
+      netIn: num(h, `sensor.${base}_network_input`),
+      netOut: num(h, `sensor.${base}_network_output`),
+    };
+  });
+}
+
+let pveSort: "cpu" | "mem" | "disk" | "id" = "cpu";
+
+function proxmoxView(c: DetailCtx): TemplateResult {
+  const h = c.hass;
+  const p = { ...DEFAULTS.proxmox, ...c.config.proxmox };
+  const sib = siblings(h, p.cpu);
+  const memGb = num(h, pick(sib, /_memory_usage$/));
+  const memMax = num(h, pick(sib, /_max_memory_usage$/));
+  const du = num(h, pick(sib, /_disk_usage$/));
+  const dmax = num(h, pick(sib, /_max_disk_usage$/));
+  const cores = num(h, pick(sib, /_max_cpu$/));
+  const lastBackup = st(h, pick(sib, /_last_backup$/))?.state;
+  const backupBad = st(h, pick(sib, /_backup_status$/))?.state === "on";
+  const host = c.model.report?.updates.find((u) => u.id === "host");
+  const rows = guestRows(h, c.model);
+  const sorted = [...rows].sort((a, b) =>
+    pveSort === "id" ? Number(a.vmid) - Number(b.vmid) : ((pveSort === "cpu" ? b.cpu : pveSort === "mem" ? b.mem : b.disk) ?? -1) - ((pveSort === "cpu" ? a.cpu : pveSort === "mem" ? a.mem : a.disk) ?? -1)
+  );
+  const on = rows.filter((x) => x.on).length;
+  const storage = (c.model.report?.checks ?? [])
+    .filter((x) => x.id.startsWith("store_") || x.id === "lvm_thin" || x.id === "rootfs")
+    .filter((x) => !isNaN(parseFloat(String(x.value))))
+    .sort((a, b) => parseFloat(String(b.value)) - parseFloat(String(a.value)));
+  const lb = lastBackup && !NO_VALUE.has(lastBackup) ? new Date(lastBackup) : undefined;
+  const th = (k: typeof pveSort, label: string) =>
+    html`<button class="th ${pveSort === k ? "on" : ""}" @click=${(e: Event) => { e.stopPropagation(); pveSort = k; c.onExpand(c.expanded); }}>${label}${pveSort === k && k !== "id" ? " ↓" : ""}</button>`;
+  return html`
+    <div class="dgrid">
+      ${metric("CPU", `${fmt(num(h, p.cpu))}%`, cores ? `${fmt(cores)} nuclee` : "")}
+      ${metric("RAM", `${fmt(num(h, p.memory))}%`, memGb !== undefined && memMax ? `${fmt(memGb, 1)} / ${fmt(memMax, 1)} GiB` : "", (num(h, p.memory) ?? 0) >= 90 ? "warn" : "")}
+      ${metric("Disk root", du !== undefined && dmax ? `${fmt((du / dmax) * 100)}%` : "—", du !== undefined && dmax ? `${fmt(du)} / ${fmt(dmax)} GiB` : "")}
+      ${metric("Uptime", uptime(h, pick(sib, /_uptime$/)), host?.installed ? `PVE ${host.installed}` : "")}
+      ${metric("Ultimul backup", lb ? lb.toLocaleDateString("ro-RO", { day: "2-digit", month: "2-digit" }) + " " + lb.toLocaleTimeString("ro-RO", { hour: "2-digit", minute: "2-digit" }) : "—", backupBad ? "cu erori" : "OK", backupBad ? "crit" : "ok")}
+    </div>
+    ${blockHead("mdi:server", "Guest-uri", "live", `${on}/${rows.length} pornite`, on === rows.length ? "ok" : "warn")}
+    <div class="gtable">
+      <div class="gh">${th("id", "ID")}<span>Nume</span>${th("cpu", "CPU")}${th("mem", "RAM")}${th("disk", "Disk")}</div>
+      ${sorted.map((g) => {
+        const open = c.expanded === g.base;
+        const reqKey = `${g.on ? "restart_guest" : "start_guest"}:${g.vmid}`;
+        return html`<div class="gr ${open ? "open" : ""} ${g.on ? "" : "off"}" @click=${(e: Event) => { e.stopPropagation(); c.onExpand(open ? "" : g.base); }}>
+            <span class="gid">${g.vmid}</span>
+            <span class="gname"><span class="dot ${g.on ? "ok" : "crit"}"></span>${g.name}<span class="gk">${g.kind}</span></span>
+            <span>${g.on ? `${fmt(g.cpu)}%` : "—"}</span>
+            <span class=${(g.mem ?? 0) >= 90 ? "warn" : ""}>${g.on ? `${fmt(g.mem)}%` : "—"}</span>
+            <span class=${(g.disk ?? 0) >= 90 ? "warn" : ""}>${g.disk !== undefined ? `${fmt(g.disk)}%` : "—"}</span>
+          </div>
+          ${open
+            ? html`<div class="gx">
+                ${row("Stare", pill(g.on ? "ok" : "crit", g.on ? "pornit" : "oprit"))}
+                ${row("Uptime", g.up)}
+                ${row("RAM", g.memGb !== undefined ? `${fmt(g.memGb, 2)} GiB (${fmt(g.mem)}%)` : "—")}
+                ${row("Disk", g.diskTxt)}
+                ${row("Rețea (total)", g.netIn !== undefined ? `↓ ${fmt(g.netIn, 1)} GiB · ↑ ${fmt(g.netOut, 1)} GiB` : "—")}
+                ${g.vmid && g.vmid !== "112"
+                  ? html`<div class="gx-act">
+                      ${c.requested.has(reqKey)
+                        ? html`<span class="muted">cerut · aprobi pe telefon</span>`
+                        : html`<button class="btn sm" @click=${(e: Event) => { e.stopPropagation(); c.onRequest(g.on ? "restart_guest" : "start_guest", g.vmid); }}>
+                            <ha-icon icon=${g.on ? "mdi:restart" : "mdi:play"}></ha-icon>${g.on ? "Repornește" : "Pornește"}
+                          </button>
+                          <span class="muted">${g.on ? "cere aprobare pe telefon" : ""}</span>`}
+                    </div>`
+                  : nothing}
+              </div>`
+            : nothing}`;
+      })}
+    </div>
+    ${storage.length
+      ? html`${blockHead("mdi:database", "Stocare", "08:00", "")}
+          <div class="dbars">${storage.map((s) => bar(chipLabel(s), parseFloat(String(s.value)), String(s.value ?? "")))}</div>`
+      : nothing}
+  `;
+}
+
+// ---------- UniFi gateways ----------
+function ssidsOf(h: HomeAssistant, gwEntity?: string): { id: string; name: string; clients?: number; on: boolean }[] {
+  const r = reg(h);
+  const d = devs(h);
+  const dev = gwEntity ? r[gwEntity]?.device_id : undefined;
+  const entries = new Set(dev ? d[dev]?.config_entries ?? [] : []);
+  if (!entries.size) return [];
+  return Object.keys(r)
+    .filter((id) => r[id].platform === "unifi" && /^sensor\.[^.]+$/.test(id) && !!h.states[`image.${id.slice(7)}_qr_code`])
+    .filter((id) => {
+      const dv = r[id].device_id;
+      return !dv || (d[dv]?.config_entries ?? []).some((e) => entries.has(e));
+    })
+    .map((id) => ({
+      id,
+      name: cleanName(h, id, /$^/),
+      clients: num(h, id),
+      on: st(h, `switch.${id.slice(7)}`)?.state !== "off",
+    }));
+}
+
+interface SiteDev { id: string; name: string; state?: string; clients?: number; upd?: string }
+
+function siteDevicesOf(h: HomeAssistant, gwClients?: string): SiteDev[] {
+  const r = reg(h);
+  const d = devs(h);
+  const dev = gwClients ? r[gwClients]?.device_id : undefined;
+  const entries = new Set(dev ? d[dev]?.config_entries ?? [] : []);
+  if (!entries.size) return [];
+  return Object.keys(r)
+    .filter((id) => r[id].platform === "unifi" && /^sensor\..+_clients$/.test(id) && r[id].device_id !== dev)
+    .filter((id) => (d[r[id].device_id ?? ""]?.config_entries ?? []).some((e) => entries.has(e)))
+    .map((id) => {
+      const sib = siblings(h, id);
+      const upd = pick(sib, /^update\./);
+      return {
+        id,
+        name: cleanName(h, id, /\s*clients$/i),
+        state: st(h, pick(sib, /^sensor\..+_state$/))?.state,
+        clients: num(h, id),
+        upd: upd ? st(h, upd)?.state : undefined,
+      };
+    })
+    .sort((a, b) => Number(sevOf(a.state) === "ok") - Number(sevOf(b.state) === "ok") || a.name.localeCompare(b.name));
+}
+
+function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): TemplateResult {
+  const h = c.hass;
+  const sib = siblings(h, g.clients ?? g.cpu);
+  const state = st(h, g.status)?.state;
+  const updId = pick(sib, /^update\./);
+  const upd = st(h, updId);
+  const installed = upd?.attributes.installed_version as string | undefined;
+  const latest = upd?.attributes.latest_version as string | undefined;
+  const updating = !!upd?.attributes.in_progress;
+  const restartId = pick(sib, /^button\..+_restart$/);
+  const ports = sib
+    .filter((e) => /^sensor\..+_port_\d+_link_speed$/.test(e))
+    .sort((a, b) => Number(a.match(/_port_(\d+)_/)![1]) - Number(b.match(/_port_(\d+)_/)![1]));
+  const lat = withLatency ? sib.filter((e) => /_wan_latency$/.test(e) && !!h.states[e]) : [];
+  const ssids = ssidsOf(h, g.clients);
+  const others = siteDevicesOf(h, g.clients);
+  const t = temp(h, g.temp);
+  const pressed = (id?: string) => !!id && c.pressed.has(id);
+  return html`
+    <div class="fw">
+      <span>Firmware ${installed ?? "—"}</span>
+      ${updating || pressed(updId)
+        ? html`<span class="pill warn">se actualizează…</span>`
+        : upd?.state === "on" && updId
+        ? html`<button class="btn sm warnb" @click=${(e: Event) => { e.stopPropagation(); c.onPress(updId, "update"); }}>
+            <ha-icon icon="mdi:download"></ha-icon>Actualizează la ${latest}
+          </button>`
+        : html`<span class="pill ok">La zi</span>`}
+      ${restartId
+        ? pressed(restartId)
+          ? html`<span class="pill warn">repornește…</span>`
+          : html`<button class="btn sm" @click=${(e: Event) => { e.stopPropagation(); c.onPress(restartId, "button"); }}>
+              <ha-icon icon="mdi:restart"></ha-icon>Repornește
+            </button>`
+        : nothing}
+    </div>
+    <div class="dgrid">
+      ${metric("Stare", state && OK_STATES.has(state) ? "Online" : stateLabel(state ?? "offline"), `uptime ${uptime(h, pick(sib, /_uptime$/))}`, sevOf(state))}
+      ${metric("CPU", `${fmt(num(h, g.cpu))}%`)}
+      ${metric("RAM", `${fmt(num(h, pick(sib, /_memory_utilization$/)))}%`)}
+      ${metric("Temp CPU", t === undefined ? "—" : `${fmt(t)} °C`, "", t !== undefined && t >= 85 ? "warn" : "")}
+      ${metric("Clienți", fmt(num(h, g.clients)))}
+    </div>
+    <div class="dcols">
+    ${lat.length
+      ? html`<div class="dsec">${blockHead("mdi:web", "Latență WAN", "live", "")}
+          ${lat.map((e) => row(cleanName(h, e, /\s*WAN latency$/i), `${fmt(num(h, e))} ms`))}</div>`
+      : nothing}
+    ${ports.length
+      ? html`<div class="dsec">${blockHead("mdi:ethernet", "Porturi", "live", "")}
+          ${ports.map((e) => {
+            const n = e.match(/_port_(\d+)_/)![1];
+            const v = num(h, e);
+            return row(`Port ${n}`, v ? (v >= 1000 ? `${fmt(v / 1000, v % 1000 ? 1 : 0)} Gbps` : `${fmt(v)} Mbps`) : html`<span class="muted">neconectat</span>`);
+          })}</div>`
+      : nothing}
+    ${ssids.length
+      ? html`<div class="dsec">${blockHead("mdi:wifi", "Rețele WiFi", "live", "")}
+          ${ssids.map((s) => row(s.name, s.on ? `${fmt(s.clients)} ${s.clients === 1 ? "client" : "clienți"}` : html`<span class="muted">oprită</span>`))}</div>`
+      : nothing}
+    ${others.length
+      ? html`<div class="dsec">${blockHead("mdi:access-point-network", "Dispozitive pe site", "live", "")}
+          ${others.map((d) => {
+            const sev = sevOf(d.state);
+            return row(
+              html`${d.name}${d.upd === "on" ? html` <span class="pill warn">update</span>` : nothing}`,
+              pill(sev, sev === "ok" ? `online · ${fmt(d.clients)} clienți` : stateLabel(d.state ?? "offline"))
+            );
+          })}</div>`
+      : nothing}
+    </div>
+  `;
+}
+
+export function detailView(v: DetailView, c: DetailCtx): TemplateResult {
+  if (v === "internet") return internetView(c);
+  if (v === "proxmox") return proxmoxView(c);
+  if (v === "gateway") return gatewayView(c, { ...DEFAULTS.gateway, ...c.config.gateway }, false);
+  return gatewayView(c, { ...DEFAULTS.remote, ...c.config.remote }, true);
+}
+
+/** Subtitle under the window title. */
+export function detailSub(v: DetailView, c: { hass: HomeAssistant; config: HomelabCardConfig; model: Model }): string {
+  if (v === "proxmox") {
+    const host = c.model.report?.updates.find((u) => u.id === "host");
+    const p = { ...DEFAULTS.proxmox, ...c.config.proxmox };
+    const up = uptime(c.hass, pick(siblings(c.hass, p.cpu), /_uptime$/));
+    return [host?.installed ? `PVE ${host.installed}` : "", up !== "—" ? `uptime ${up}` : "", host?.note ?? ""].filter(Boolean).join(" · ");
+  }
+  if (v === "gateway" || v === "remote") {
+    const g = v === "gateway" ? { ...DEFAULTS.gateway, ...c.config.gateway } : { ...DEFAULTS.remote, ...c.config.remote };
+    const s = c.hass.states[g.status ?? ""]?.state;
+    return `${s && OK_STATES.has(s) ? "online" : stateLabel(s ?? "offline")} · uptime ${uptime(c.hass, pick(siblings(c.hass, g.clients), /_uptime$/))}`;
+  }
+  return c.model.tiles.find((x) => x.key === v)?.sub ?? "";
+}
+
+export { requestAction };

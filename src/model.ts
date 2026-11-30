@@ -340,6 +340,7 @@ export class ModelBuilder {
         value: `${t.value}${t.unit ? " " + t.unit : ""}`,
         detail: t.sub,
         source: "live",
+        view: t.key,
       };
       if (t.key === "proxmox" && t.value !== "Offline") {
         p.title = "RAM Proxmox";
@@ -361,7 +362,7 @@ export class ModelBuilder {
       (report?.problems ?? []).filter((p) => p.id.startsWith("guest_")).map((p) => chipLabel(p).toLowerCase())
     );
     for (const g of guests.filter((x) => !x.on && !reportGuests.has(x.name.toLowerCase()))) {
-      out.push({ id: `live_${g.id}`, title: `Guest ${g.name}`, status: "warn", value: "oprit", source: "live" });
+      out.push({ id: `live_${g.id}`, title: `Guest ${g.name}`, status: "warn", value: "oprit", source: "live", view: "proxmox" });
     }
     // UniFi devices down; the gateways already have their own tile problem.
     const tileEntities = new Set([this.gateway.clients, this.remote.clients]);
@@ -369,7 +370,15 @@ export class ModelBuilder {
     for (const d of unifi.filter(
       (x) => x.status !== "ok" && !tileEntities.has(x.id) && !(remoteDown && remoteDevices.has(x.id))
     )) {
-      out.push({ id: `live_${d.id}`, title: d.name, status: d.status, value: stateLabel(d.state ?? "offline"), source: "live" });
+      const remote = remoteDevices.has(d.id);
+      out.push({
+        id: `live_${d.id}`,
+        title: remote ? `${this.remote.name ?? "Dobro"} · ${d.name}` : d.name,
+        status: d.status,
+        value: stateLabel(d.state ?? "offline"),
+        source: "live",
+        view: remote ? "remote" : "gateway",
+      });
     }
     return out;
   }
