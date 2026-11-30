@@ -114,7 +114,11 @@ export class HomelabStatsDialog extends LitElement {
       .pill.crit { color: var(--hc-crit); background: color-mix(in srgb, var(--hc-crit) 14%, transparent); }
       .fw { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; font-weight: 600; }
       .fw > span:first-child { margin-right: auto; }
-      .dchart { width: 100%; height: 80px; background: var(--hc-surface); border-radius: 11px; }
+      .dchart-wrap { position: relative; padding: 14px 0 16px; background: var(--hc-surface); border-radius: 11px; }
+      .dchart { display: block; width: 100%; height: 80px; }
+      .ax { position: absolute; font-size: 10.5px; color: var(--hc-sub); }
+      .ax-top { top: 2px; left: 8px; } .ax-bot { bottom: 18px; left: 8px; }
+      .ax-l { bottom: 2px; left: 8px; } .ax-r { bottom: 2px; right: 8px; }
       .legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--hc-sub); align-items: center; }
       .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
       .gtable { display: flex; flex-direction: column; }

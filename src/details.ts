@@ -138,14 +138,19 @@ function latencyChart(ids: string[], hist: Record<string, number[]>): TemplateRe
   const all = series.flat();
   const max = Math.max(...all) * 1.1 || 1;
   const W = 300, H = 60;
-  return html`<svg class="dchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Latență WAN 24h">
+  return html`<div class="dchart-wrap">
+    <span class="ax ax-top">${max.toFixed(0)} ms</span>
+    <span class="ax ax-bot">0 ms</span>
+    <span class="ax ax-l">acum 24h</span>
+    <span class="ax ax-r">acum</span>
+    <svg class="dchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-label="Latență WAN 24h">
     ${ids.map((id, i) => {
       const v = hist[id] ?? [];
       if (v.length < 2) return nothing;
       const pts = v.map((x, j) => `${((j / (v.length - 1)) * W).toFixed(1)},${(H - (x / max) * (H - 4)).toFixed(1)}`).join(" ");
       return svg`<polyline points=${pts} fill="none" stroke=${LINE_COLORS[i % LINE_COLORS.length]} stroke-width="1.5" vector-effect="non-scaling-stroke"></polyline>`;
     })}
-  </svg>`;
+  </svg></div>`;
 }
 
 function internetView(c: DetailCtx): TemplateResult {
@@ -157,7 +162,10 @@ function internetView(c: DetailCtx): TemplateResult {
   const hist = ids.flatMap((id) => c.history[id] ?? []);
   const avg = hist.length ? hist.reduce((a, b) => a + b, 0) / hist.length : undefined;
   const check = c.model.report?.checks.find((x) => x.id === "internet");
-  const name = (id: string) => cleanName(h, id, /\s*WAN latency$/i).replace(/^.*?\s(\S+)$/, "$1");
+  const name = (id: string) => {
+    const m = id.match(/_([a-z0-9]+)_wan_latency$/);
+    return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : cleanName(h, id, /\s*WAN latency$/i);
+  };
   return html`
     <div class="dgrid">
       ${ids.map((id) => {
