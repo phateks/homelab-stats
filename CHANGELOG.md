@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.5] - 2026-11-30
+### Fixed
+- UCG Ultra / Dobro windows: WiFi networks are read from the UniFi WLAN devices, one row per network, preferring the one with data when UniFi left an old duplicate behind.
+- WiFi networks are no longer listed as offline devices under "Dispozitive pe site".
+- "1 client" instead of "1 clienți".
+
 ## [1.2.4] - 2026-11-30
 ### Added
 - Each tile opens its own window: Internet (WAN latency per provider, 24h chart, morning check), Proxmox (node, sortable guest table with details and restart/start via approval, storage), UCG Ultra and Dobro (firmware with Update button, restart, CPU, RAM, temperature, uptime, ports, WiFi networks, other devices on the site).
