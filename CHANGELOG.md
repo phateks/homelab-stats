@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.4.2] - 2026-12-01
+### Added
+- UniFi firmware updates offered by Home Assistant (`update.*` of the UniFi integration) show in the main card: an **update** pill on the tile of that site, and a row with an **Actualizează** button in the Update-uri block and in the Actions tab (installs directly through Home Assistant).
+### Changed
+- When something can be installed, the Update-uri block moves right after the problems, so it stays visible on small cards.
+
 ## [1.4.1] - 2026-11-30
 ### Added
 - UniFi switch tab: tapping a PoE port opens a popup with power draw, link speed, PoE on/off, port on/off and power cycle. The power-cycle button stays on each port.

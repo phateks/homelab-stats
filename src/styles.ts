@@ -77,6 +77,10 @@ export const shared = css`
 
   /* problems */
   .probs { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .tile-badge {
+    margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+    color: var(--hc-warn); background: color-mix(in srgb, var(--hc-warn) 16%, transparent);
+  }
   .tile-hit { cursor: pointer; border-radius: var(--hc-radius-sm, 14px); min-width: 0; display: flex; }
   .tile-hit > .tile { flex: 1; min-width: 0; }
   .tile-hit:hover > .tile { filter: brightness(1.12); }

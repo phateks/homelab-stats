@@ -1,4 +1,5 @@
 import { html, nothing, svg, TemplateResult } from "lit";
+import type { Firmware } from "./model";
 import { ActionLog, AgyResult, Check, chipLabel, Group, HistoryDay, isActionable, PendingAction, Report, REPORT_GROUPS, Sev, SEV_RANK, UpdateItem, worst } from "./types";
 import { actionLabel, Guest, NetDevice, shortVer, shortWhen, Tile, stateLabel } from "./model";
 
@@ -6,7 +7,7 @@ import { actionLabel, Guest, NetDevice, shortVer, shortWhen, Tile, stateLabel } 
 
 export function tileTpl(t: Tile, spark?: number[]): TemplateResult {
   return html`<div class="tile ${t.status}">
-    <div class="tile-lbl"><ha-icon icon=${t.icon}></ha-icon>${t.label}</div>
+    <div class="tile-lbl"><ha-icon icon=${t.icon}></ha-icon>${t.label}${t.badge ? html`<span class="tile-badge">${t.badge}</span>` : nothing}</div>
     <div class="tile-val ${t.valueClass ?? ""}">${t.value}${t.unit ? html`<span class="u">${t.unit}</span>` : nothing}</div>
     <div class="tile-sub">${t.sub}</div>
     ${t.bar !== undefined
@@ -254,8 +255,25 @@ export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean
   </div>`;
 }
 
-export function updatesSummary(list: UpdateItem[]): string {
-  const n = list.filter(isActionable).length;
+/** UniFi firmware row: installs through Home Assistant directly (update.install), no approval. */
+export function firmwareRowTpl(f: Firmware, busy: boolean, onInstall: (entity: string, e: Event) => void): TemplateResult {
+  return html`<div class="urow warn">
+    <span class="dot"></span>
+    <span class="urow-name">${f.name}</span>
+    <span class="urow-ver new">${shortVer(f.installed)} → ${shortVer(f.latest)}</span>
+    <span class="urow-pk">firmware UniFi</span>
+    <span class="urow-act">
+      ${busy || f.inProgress
+        ? html`<span class="muted">se actualizează…</span>`
+        : html`<button class="btn sm" @click=${(e: Event) => onInstall(f.entity, e)}>
+            <ha-icon icon="mdi:download"></ha-icon>Actualizează
+          </button>`}
+    </span>
+  </div>`;
+}
+
+export function updatesSummary(list: UpdateItem[], firmware = 0): string {
+  const n = list.filter(isActionable).length + firmware;
   if (!n) return "totul la zi";
   return `${n} cu update`;
 }

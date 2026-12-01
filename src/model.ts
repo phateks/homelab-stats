@@ -36,6 +36,19 @@ export interface Tile {
   bar?: number;
   /** Entity used for the 24h sparkline. */
   spark?: string;
+  /** Small pill next to the label, e.g. "update" when a device on that site has new firmware. */
+  badge?: string;
+}
+
+/** A firmware update offered by Home Assistant for a UniFi device (update.* entity in state "on"). */
+export interface Firmware {
+  entity: string;
+  name: string;
+  installed?: string;
+  latest?: string;
+  /** Tile it belongs to: "gateway", "remote" or "" when the site is unknown. */
+  site: string;
+  inProgress: boolean;
 }
 
 export interface Guest {
@@ -72,6 +85,7 @@ export interface Model {
   agy?: AgyResult;
   /** false when the runbook sensor does not exist (runbook not installed). */
   hasActions: boolean;
+  firmware: Firmware[];
 }
 
 export class ModelBuilder {
@@ -400,8 +414,38 @@ export class ModelBuilder {
     return out;
   }
 
+  /** UniFi firmware updates offered by Home Assistant, tagged with the tile (site) they belong to. */
+  firmware(): Firmware[] {
+    const ents = (this.hass as unknown as { entities?: Record<string, { device_id?: string; platform?: string }> }).entities ?? {};
+    const devs = (this.hass as unknown as { devices?: Record<string, { config_entries?: string[]; name?: string; name_by_user?: string }> }).devices ?? {};
+    const entriesOf = (id?: string) => new Set(devs[ents[id ?? ""]?.device_id ?? ""]?.config_entries ?? []);
+    const sites: [string, Set<string>][] = [
+      ["gateway", entriesOf(this.gateway.clients ?? this.gateway.status)],
+      ["remote", entriesOf(this.remote.clients ?? this.remote.status)],
+    ];
+    return Object.keys(this.hass.states)
+      .filter((id) => id.startsWith("update.") && ents[id]?.platform === "unifi" && this.hass.states[id].state === "on")
+      .map((id) => {
+        const a = this.hass.states[id].attributes as { installed_version?: string; latest_version?: string; in_progress?: boolean | number; friendly_name?: string };
+        const dev = devs[ents[id]?.device_id ?? ""];
+        const entries = dev?.config_entries ?? [];
+        const site = sites.find(([, set]) => entries.some((e) => set.has(e)))?.[0] ?? "";
+        return {
+          entity: id,
+          name: dev?.name_by_user ?? dev?.name ?? (a.friendly_name ?? id).replace(/\s*Firmware$/i, ""),
+          installed: a.installed_version,
+          latest: a.latest_version,
+          site,
+          inProgress: !!a.in_progress,
+        };
+      });
+  }
+
   build(): Model {
-    const tiles = this.tiles();
+    const firmware = this.firmware();
+    const tiles = this.tiles().map((t) =>
+      firmware.some((f) => f.site === t.key) ? { ...t, badge: "update" } : t
+    );
     const guests = this.guests();
     const unifi = this.unifi();
     const report = this.report();
@@ -446,6 +490,7 @@ export class ModelBuilder {
       allowed: Array.isArray(actAttr.allowed) ? actAttr.allowed : [],
       agy,
       hasActions: !!actSt,
+      firmware,
     };
   }
 }

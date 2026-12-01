@@ -4,7 +4,7 @@ import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { agyTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, firmwareRowTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { HomelabCardConfig, isActionable, worst } from "./types";
 import { DETAIL_ICONS, DETAIL_TITLES, DetailView, detailSub, detailView, internetHistoryIds } from "./details";
 
@@ -421,13 +421,14 @@ export class HomelabStatsDialog extends LitElement {
 
   private updates(m: Model): TemplateResult | typeof nothing {
     const list = m.report?.updates ?? [];
-    if (!list.length) return nothing;
+    if (!list.length && !m.firmware.length) return nothing;
     const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
     const host = list.find((u) => u.id === "host");
     const sorted = [...list].sort((x, y) => Number(isActionable(y)) - Number(isActionable(x)));
     return html`<div>
-      ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(list), list.some(isActionable) ? "warn" : "ok")}
+      ${blockHead("mdi:update", "Update-uri", "", updatesSummary(list, m.firmware.length), list.some(isActionable) || m.firmware.length ? "warn" : "ok")}
       <div class="urows">
+        ${m.firmware.map((f) => firmwareRowTpl(f, this.pressed.has(f.entity), (id, e) => { e.stopPropagation(); void this.press(id, "update"); }))}
         ${sorted.map((u) => {
           const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
           return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));

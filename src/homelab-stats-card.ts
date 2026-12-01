@@ -15,6 +15,7 @@ import {
   problemTpl,
   updateRowTpl,
   updatesSummary,
+  firmwareRowTpl,
   reportSummaryChips,
   storageBars,
   streak,
@@ -169,6 +170,24 @@ export class HomelabStatsCard extends LitElement {
     const t = (["live", "problems", "history", "actions"] as const).find((x) => x === tab) ?? "actions";
     this.openDialog(t);
   };
+
+  /** Firmware updates started from the card (update.install), shown as "se actualizează…". */
+  private fwBusy = new Set<string>();
+
+  private async installFirmware(entity: string, e: Event) {
+    e.stopPropagation();
+    this.fwBusy = new Set([...this.fwBusy, entity]);
+    this.requestUpdate();
+    try {
+      await this.hass.callService("update", "install", { entity_id: entity });
+    } catch (err) {
+      console.error("homelab-stats-card: firmware install failed", err);
+      const b = new Set(this.fwBusy);
+      b.delete(entity);
+      this.fwBusy = b;
+      this.requestUpdate();
+    }
+  }
 
   private async request(action: string, arg: string, ev: Event) {
     ev.stopPropagation();
@@ -504,6 +523,29 @@ export class HomelabStatsCard extends LitElement {
       </div>`);
     }
     if (m.problems.length) out.push(this.problemsBlock(m.problems));
+    const upd = (r?.updates ?? []).filter(isActionable);
+    let updBlock: TemplateResult | undefined;
+    if ((r?.updates ?? []).length || m.firmware.length) {
+      const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
+      const n = upd.length + m.firmware.length;
+      const fw = m.firmware.slice(0, 4);
+      updBlock = html`<div class="blk" data-k="updates">
+        ${blockHead("mdi:update", "Update-uri", "", updatesSummary(r?.updates ?? [], m.firmware.length), n ? "warn" : "ok")}
+        ${n
+          ? html`<div class="urows">
+              ${fw.map((f) => firmwareRowTpl(f, this.fwBusy.has(f.entity), (id, e) => this.installFirmware(id, e)))}
+              ${upd.slice(0, Math.max(0, 4 - fw.length)).map((u) => {
+                const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
+                return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
+              })}</div>
+            ${n > 4 ? html`<div class="muted">+${n - 4} în Acțiuni</div>` : nothing}`
+          : html`<div class="muted">Toate componentele sunt la zi.</div>`}
+      </div>`;
+    }
+    // Something to install: the update list comes right after the problems, before guests and UniFi.
+    const updUrgent = upd.length + m.firmware.length > 0;
+    if (updBlock && updUrgent) out.push(updBlock);
+
     if (m.guests.length) {
       const top = m.guests.slice(0, 5);
       const on = m.guests.filter((g) => g.on).length;
@@ -526,20 +568,7 @@ export class HomelabStatsCard extends LitElement {
         ${(() => { const v = reportVerdict(r); return blockHead(v.sev === "ok" ? "mdi:check-decagram" : "mdi:clipboard-alert-outline", v.name, "", `${v.short} · ${m.reportWhen.text}`, v.sev); })()}
         <div class="chips">${reportSummaryChips(r.checks)}${this.backupChip(r.checks)}</div>
       </div>`);
-      const upd = r.updates.filter(isActionable);
-      if (r.updates.length) {
-        const pendKeys = new Set(m.pending.map((p) => `${p.action}:${p.arg ?? ""}`));
-        out.push(html`<div class="blk" data-k="updates">
-          ${blockHead("mdi:update", "Update-uri", "08:00", updatesSummary(r.updates), upd.length ? "warn" : "ok")}
-          ${upd.length
-            ? html`<div class="urows">${upd.slice(0, 4).map((u) => {
-                const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
-                return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
-              })}</div>
-              ${upd.length > 4 ? html`<div class="muted">+${upd.length - 4} în Acțiuni</div>` : nothing}`
-            : html`<div class="muted">Toate componentele sunt la zi.</div>`}
-        </div>`);
-      }
+      if (updBlock && !updUrgent) out.push(updBlock);
       if (r.checks.some((c) => c.id.startsWith("store_"))) {
         out.push(html`<div class="blk" data-k="storage">${blockHead("mdi:harddisk", "Stocare", "08:00")}${storageBars(r.checks)}</div>`);
       }
