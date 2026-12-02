@@ -140,6 +140,19 @@ snapshot_ct(){ # id -> creeaza pre-update-*; pastreaza cel mult 2 snapshot-uri p
 
 apt_upgrade(){ in_guest "$1" "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq && apt-get -y -qq -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold dist-upgrade && apt-get -y -qq autoremove"; }
 
+free_pct(){ in_guest "$1" "df -P / | awk 'NR==2{print 100-\$5+0}'"; }
+
+ensure_space(){ # id -> curata cache/loguri daca / are sub ${MIN_FREE_PCT:-25}% liber (scripturile community refuza sub 20%)
+  local id=$1 min=${MIN_FREE_PCT:-25} f
+  f=$(free_pct "$id") || return 0
+  [[ $f =~ ^[0-9]+$ ]] && (( f < min )) || return 0
+  echo "loc putin pe disc ($f% liber); curat cache apt si loguri vechi"
+  in_guest "$id" "apt-get clean >/dev/null 2>&1; journalctl --vacuum-size=20M >/dev/null 2>&1; find /var/log -type f \( -name '*.gz' -o -name '*.[0-9]' -o -name '*.old' \) -delete 2>/dev/null; rm -rf /tmp/* /var/tmp/* 2>/dev/null; true"
+  f=$(free_pct "$id")
+  echo "dupa curatenie: $f% liber"
+  (( f >= 20 )) || echo "ATENTIE: tot sub 20% liber; update-ul poate fi refuzat. Mareste discul: pct resize $id rootfs +2G"
+}
+
 wait_service(){ # id svc
   local id=$1 svc=$2 i
   [[ $svc == - ]] && return 0
@@ -157,6 +170,7 @@ cmd_do(){
   local before after rc=0
   before=$(installed_version "$id" "$vspec" | head -n1)
   echo "== $name ($id): incep update, versiune $before"
+  [[ $id == host ]] || ensure_space "$id"
   if [[ " $NO_SNAPSHOT " == *" $id "* ]]; then
     echo "fara snapshot pentru $id (folder montat din host; update fara plasa de siguranta, ales de tine)"
   elif [[ $id != host ]]; then

@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.4.3] - 2026-12-02
+### Fixed
+- Container updates no longer stop on a nearly full disk: when a container has less than `MIN_FREE_PCT` (default 25%) free, the apt cache, old logs and temp files are cleaned first (community-scripts refuse to update below 20% free). If it's still too full, the update log says how to grow the disk.
+
 ## [1.4.2] - 2026-12-01
 ### Added
 - UniFi firmware updates offered by Home Assistant (`update.*` of the UniFi integration) show in the main card: an **update** pill on the tile of that site, and a row with an **Actualizează** button in the Update-uri block and in the Actions tab (installs directly through Home Assistant).
