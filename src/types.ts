@@ -1,4 +1,4 @@
-export const CARD_VERSION = "1.7.0";
+export const CARD_VERSION = "1.7.1";
 
 export type Sev = "ok" | "warn" | "crit";
 
