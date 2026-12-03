@@ -575,7 +575,7 @@ function t(t,e,i,s){var a,n=arguments.length,r=n<3?e:null===s?s=Object.getOwnPro
                 </button>`}
           </div>`:V}
       <div class="muted" style="margin-top:6px">
-        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); dacă ceva nu merge, poți cere „Revino la snapshot”.
+        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); la Frigate se salvează config-ul și baza de date, iar dacă noua versiune nu pornește revine singur. Dacă ceva nu merge, poți cere „Revino la snapshot”.
       </div>
     </div>`}cleanCtl(t){const e=t.history.find(t=>"cleanup"===t.action&&t.ok&&!t.ignored_by),i=e?Date.parse(e.ts):0,s=t=>{this.cleanAskedAt=Date.now(),this.request("cleanup","all",t)};return t.pending.some(t=>"cleanup"===t.action)?{state:"pending",onRequest:s,last:e}:this.cleanAskedAt>i&&Date.now()-this.cleanAskedAt<12e4?{state:"requested",onRequest:s,last:e}:e&&Date.now()-i<36e5?{state:"done",onRequest:s,last:e}:{state:"idle",onRequest:s,last:e}}actions(t){const e=t.agy,i=this.cleanCtl(t);return B`
       ${oe("mdi:wrench-clock","De aprobat","",t.pending.length?`${t.pending.length}`:"nimic",t.pending.length?"warn":"ok")}

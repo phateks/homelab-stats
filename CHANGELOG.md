@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.6.0] - 2026-12-03
+### Added
+- Frigate updates from the card (`frigate` update method, `scripts/frigate.sh`): pull, config + database backup, new version, wait for every camera, automatic rollback if it doesn't come up; `rollback_ct` returns to the previous version and config.
+- Old Frigate images pruned after an update and by `cleanup` (keeps the running and the previous version), then fstrim.
+
 ## [1.5.1] - 2026-12-03
 ### Fixed
 - After a cleanup the card shows when it ran and how much it freed (agy finding marked "rezolvat", Întreținere block without a button for an hour) instead of offering it again.

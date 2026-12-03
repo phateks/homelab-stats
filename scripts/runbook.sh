@@ -31,7 +31,7 @@ ${Z2M_GUEST:+restart_z2m|safe|-|Reporneste serviciul Zigbee2MQTT (LXC $Z2M_GUEST
 ${MQTT_CT:+restart_mqtt|approve|-|Reporneste brokerul MQTT (LXC $MQTT_CT) - afecteaza tot ce foloseste MQTT
 }test|approve|-|Actiune de test: nu face nimic, verifica fluxul de aprobare
 update_ct|approve|upd|Actualizeaza un container: snapshot inainte, apoi update aplicatie + pachete
-rollback_ct|approve|vmid|Revine un container la ultimul snapshot facut inainte de update
+rollback_ct|approve|vmid|Revine la starea de dinaintea ultimului update (LXC: snapshot; Frigate: versiunea si config-ul vechi)
 update_host|approve|-|Actualizeaza Proxmox (apt dist-upgrade), fara restart
 reboot_host|approve|-|Reporneste Proxmox: toate VM-urile si containerele sunt oprite cateva minute
 cleanup|approve|cln|Curatenie: cache apt, jurnale, loguri vechi si kernel-uri vechi (all = host + toate LXC-urile, host, sau un LXC)"
@@ -74,8 +74,11 @@ validate(){ # action arg
   fi
   if [[ $a == restart_guest && -n $AGY_CT && $arg == "$AGY_CT" ]]; then die "nu repornesc LXC $AGY_CT (agy) prin runbook"; fi
   if [[ $a == rollback_ct ]]; then
-    pct config "$arg" >/dev/null 2>&1 || die "rollback_ct: $arg nu e container"
-    [[ -n $(last_preupdate "$arg") ]] || die "rollback_ct: containerul $arg nu are snapshot pre-update"
+    if [[ $(guest_kind "$arg") == qemu ]]; then
+      "$DIR/updates.sh" can-rollback "$arg" || die "rollback_ct: VM-ul $arg nu are un update Frigate de la care sa revina"
+    else
+      [[ -n $(last_preupdate "$arg") ]] || die "rollback_ct: containerul $arg nu are snapshot pre-update"
+    fi
   fi
   return 0
 }
@@ -104,7 +107,8 @@ execute(){ # action arg -> stdout = rezultat
     test)          echo "test ok (nicio schimbare)" ;;
     update_ct)     start_bg update "$arg" "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
     update_host)   start_bg update host "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
-    rollback_ct)   local snap; snap=$(last_preupdate "$arg")
+    rollback_ct)   if [[ $(guest_kind "$arg") == qemu ]]; then "$DIR/updates.sh" rollback "$arg"; return; fi
+                   local snap; snap=$(last_preupdate "$arg")
                    pct rollback "$arg" "$snap" --start 1 && echo "revenit la $snap" ;;
     cleanup)       "$DIR/cleanup.sh" "$arg" ;;
     reboot_host)   systemd-run --quiet --collect --unit=homelab-reboot --on-active=20 /bin/systemctl reboot \

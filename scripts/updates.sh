@@ -10,11 +10,14 @@
 #   apt    aplicatia vine din apt (repo propriu) -> apt dist-upgrade in container
 #   deb    .deb din release-urile GitHub (ebusd) + apt in container
 #   agy    `agy update` + apt in container
-#   notify doar informare (Frigate: update manual, configurarea se schimba intre versiuni)
+#   frigate Frigate in Docker Compose intr-un VM (frigate.sh): backup config+db, versiune noua, revenire automata
+#          daca nu porneste, apoi sterge imaginile vechi (pastreaza curenta + anterioara)
+#   notify doar informare (update manual)
 set -u
 export LC_ALL=C
 DIR=${HOMELAB_DIR:-/opt/homelab-check}
 . "$DIR/lib.sh"
+. "$DIR/frigate.sh"
 
 # Ce se actualizeaza:
 #   - host (Proxmox) mereu;
@@ -85,7 +88,7 @@ cmd_check(){
       out+=("$(jq -nc --arg id "$id" --arg n "$name" --arg m "$method" '{id:$id,name:$n,method:$m,status:"stopped"}')"); continue
     fi
     local apt_n=0 sec_n=0 inst latest app=false reboot=false note=""
-    if [[ $method != notify ]]; then
+    if [[ $method != notify && $method != frigate ]]; then
       # un repo care nu raspunde nu are voie sa blocheze verificarea de dimineata
       if ! in_guest "$id" "DEBIAN_FRONTEND=noninteractive timeout 90 apt-get update -qq -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 >/dev/null 2>&1"; then
         note="lista de pachete nu s-a putut actualiza (repo lent sau indisponibil)"
@@ -103,6 +106,9 @@ cmd_check(){
       grep -qE 'proxmox-kernel-[0-9]' <<<"$up" && note="${note:+$note; }kernel nou disponibil"
     fi
     [[ $method == notify && $app == true ]] && note="update manual (docker-compose in VM)"
+    # Frigate: versiune noua de tip 0.X (nu doar patch) poate schimba configurarea
+    if [[ $method == frigate && $app == true && $(norm "$inst" | cut -d. -f1-2) != $(norm "$latest" | cut -d. -f1-2) ]]; then
+      note="versiune majora: citeste release notes (config-ul se poate schimba); la esec revine singur"; fi
     local known=true; [[ $DISCOVERED_IDS == *" $id "* ]] && known=false
     out+=("$(jq -nc --arg id "$id" --arg n "$name" --arg m "$method" --arg i "$inst" --arg l "$latest" \
       --argjson app $app --argjson apt "$apt_n" --argjson sec "$sec_n" --argjson rb $reboot --arg note "$note" --argjson known $known \
@@ -170,6 +176,12 @@ cmd_do(){
   local before after rc=0
   before=$(installed_version "$id" "$vspec" | head -n1)
   echo "== $name ($id): incep update, versiune $before"
+  if [[ $method == frigate ]]; then
+    frigate_update "$id"; rc=$?
+    after=$(installed_version "$id" "$vspec" | head -n1)
+    echo "== $name: $before -> $after (rc=$rc)"
+    return $rc
+  fi
   [[ $id == host ]] || ensure_space "$id"
   if [[ " $NO_SNAPSHOT " == *" $id "* ]]; then
     echo "fara snapshot pentru $id (folder montat din host; update fara plasa de siguranta, ales de tine)"
@@ -218,5 +230,7 @@ case ${1:-} in
   check) cmd_check ;;
   do)    shift; cmd_do "$@" ;;
   ids)   awk -F'|' '$3!="notify"{print $1}' <<<"$COMPONENTS" ;;
+  rollback)      shift; frigate_rollback "$1" ;;      # doar Frigate (LXC-urile revin la snapshot din runbook)
+  can-rollback)  shift; [[ $(field "$1" 3) == frigate ]] && frigate_can_rollback "$1" ;;
   *)     sed -n '2,15p' "$0"; exit 2 ;;
 esac

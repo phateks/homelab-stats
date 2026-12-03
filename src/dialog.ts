@@ -447,7 +447,7 @@ export class HomelabStatsDialog extends LitElement {
           </div>`
         : nothing}
       <div class="muted" style="margin-top:6px">
-        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); dacă ceva nu merge, poți cere „Revino la snapshot”.
+        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); la Frigate se salvează config-ul și baza de date, iar dacă noua versiune nu pornește revine singur. Dacă ceva nu merge, poți cere „Revino la snapshot”.
       </div>
     </div>`;
   }

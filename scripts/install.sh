@@ -43,7 +43,7 @@ if ((${#need[@]})); then apt-get update -qq && DEBIAN_FRONTEND=noninteractive ap
 
 say "Scripts -> $DIR"
 mkdir -p "$DIR" /var/log/homelab-check /var/lib/homelab-check/pending
-for f in lib.sh check.sh runbook.sh updates.sh agy-analyze.sh cleanup.sh weekly.sh; do
+for f in lib.sh check.sh runbook.sh updates.sh agy-analyze.sh cleanup.sh weekly.sh frigate.sh; do
   [[ -f $DIR/$f ]] && ! cmp -s "$SRC/$f" "$DIR/$f" && cp -p "$DIR/$f" "$DIR/$f.bak-$TS"
   install -m 0755 "$SRC/$f" "$DIR/$f"
 done

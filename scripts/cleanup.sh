@@ -3,12 +3,15 @@
 #   host: apt-get clean, jurnal redus la 300M, kernel-uri vechi sterse (raman cel ruland + cel mai nou dintre celelalte),
 #         apt autoremove
 #   LXC:  apt-get clean, jurnal redus la 100M, loguri rotite (*.gz, *.1, *.old) sterse, apoi fstrim ca spatiul sa revina
-#         in thin pool. VM-urile (HAOS, Frigate) nu se ating.
+#         in thin pool.
+#   Frigate (all, daca FRIGATE_GUEST e un VM cu Frigate in Docker): sterge imaginile vechi (pastreaza curenta + anterioara)
+#         si face fstrim in VM. Altfel VM-urile nu se ating.
 # Iesire: o linie cu ce s-a eliberat (pentru istoricul din card si notificare).
 set -u
 export LC_ALL=C
 DIR=${HOMELAB_DIR:-/opt/homelab-check}
 . "$DIR/lib.sh"
+. "$DIR/frigate.sh"
 human(){ numfmt --to=iec --suffix=B $(( $1 * 1024 )) 2>/dev/null || echo "${1}K"; }
 TOTAL=0 PARTS=()
 
@@ -52,7 +55,11 @@ clean_ct(){ local id=$1 f
 
 case ${1:-} in
   host) clean_host ;;
-  all)  clean_host; for id in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do clean_ct "$id"; done ;;
+  all)  clean_host; for id in $(pct list | awk 'NR>1 && $2=="running"{print $1}'); do clean_ct "$id"; done
+        if [[ -n $FRIGATE_GUEST ]] && qm status "$FRIGATE_GUEST" 2>/dev/null | grep -q running; then
+          if frigate_prune "$FRIGATE_GUEST" >/dev/null 2>&1; then TOTAL=$((TOTAL + F_FREED))
+            (( F_FREED >= 51200 )) && PARTS+=("$FRIGATE_GUEST $(human $F_FREED)${F_REMOVED:+ (imagini $F_REMOVED)}"); fi
+        fi ;;
   *)    [[ $1 =~ ^[0-9]{3,4}$ ]] && pct status "$1" 2>/dev/null | grep -q running || { echo "eroare: $1 nu e un LXC pornit"; exit 2; }
         clean_ct "$1" ;;
 esac
