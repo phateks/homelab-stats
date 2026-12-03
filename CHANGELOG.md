@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0] - 2026-12-03
+### Added
+- Weekly agy report (Monday and Friday by default, `WEEKLY_DAYS`): updates done and pending, every VM/container, cleanup candidates, backups against the Proxmox backup jobs, snapshots and SMART on every drive (compared week to week). Shown as six findings in the Actions tab; phone notification titled "raport săptămânal".
+- `cleanup` runbook action with approval (apt cache, journals, rotated logs, old kernels, autoremove, fstrim; VMs untouched): **Curăță** button on the agy "Curățenie" finding and a new **Întreținere** block in the Actions tab. agy can propose it in the weekly report.
+### Fixed
+- agy analysis broke when `agy update` renamed the models: default `AGY_MODEL` is now `gemini-4-hydrogen-medium`, with a fallback to the available `-medium` model.
+
 ## [1.4.3] - 2026-12-02
 ### Fixed
 - Container updates no longer stop on a nearly full disk: when a container has less than `MIN_FREE_PCT` (default 25%) free, the apt cache, old logs and temp files are cleaned first (community-scripts refuse to update below 20% free). If it's still too full, the update log says how to grow the disk.

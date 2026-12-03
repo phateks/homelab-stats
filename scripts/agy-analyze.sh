@@ -11,6 +11,8 @@
 #   agy-analyze.sh --force             # analizeaza si cand e ok
 #   agy-analyze.sh --report fisier     # foloseste alt raport (test)
 #   agy-analyze.sh --dry-run           # arata doar ce primeste agy, nu ruleaza agy
+#   agy-analyze.sh --weekly            # raportul saptamanal (automat in WEEKLY_DAYS, implicit luni si vineri)
+#   agy-analyze.sh --no-weekly         # doar analiza problemelor, chiar daca e luni/vineri
 set -u
 export LC_ALL=C
 DIR=${HOMELAB_DIR:-/opt/homelab-check}
@@ -22,9 +24,10 @@ MAX_CONTEXT=40000
 [[ -n $AGY_CT ]] || { echo "agy nu e configurat (AGY_CT gol in config.env)"; exit 0; }
 mkdir -p "$AOUT"
 
-REPORT=$OUT/latest.json FORCE=0 DRY=0
+REPORT=$OUT/latest.json FORCE=0 DRY=0 WEEKLY=0 AUTO=1
 while [[ $# -gt 0 ]]; do case $1 in
-  --force) FORCE=1; shift ;; --dry-run) DRY=1; shift ;; --report) REPORT=$2; shift 2 ;;
+  --force) FORCE=1; shift ;; --dry-run) DRY=1; shift ;; --report) REPORT=$2; AUTO=0; shift 2 ;;
+  --weekly) WEEKLY=1; shift ;; --no-weekly) AUTO=0; shift ;;
   *) echo "optiune necunoscuta: $1" >&2; exit 2 ;;
 esac; done
 
@@ -32,7 +35,9 @@ mqtt_pub(){ [[ -n $MQTT_P ]] || return 0; local r=(); [[ ${2:-0} == 1 ]] && r=(-
   mqtt_run mosquitto_pub "${r[@]}" -t "$1" -s; }
 
 overall=$(jq -r .overall "$REPORT")
-if [[ $overall == ok && $FORCE == 0 ]]; then echo "raport ok, agy nu ruleaza"; exit 0; fi
+. "$DIR/weekly.sh"
+if (( !WEEKLY && AUTO )) && weekly_due; then WEEKLY=1; echo "azi e zi de raport saptamanal"; fi
+if [[ $overall == ok && $FORCE == 0 && $WEEKLY == 0 ]]; then echo "raport ok, agy nu ruleaza"; exit 0; fi
 
 # ---------- context ----------
 sec(){ echo; echo "### $1"; }
@@ -105,6 +110,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 jq '{ts, overall, problems: [.problems[]? | {id,title,status,value,detail,effects}], not_ok: [.checks[]? | select(.status!="ok") | {id,title,status,value,detail,parent}]}' "$REPORT" > "$WORK/report.json"
 build_context 2>&1 | redact | head -c $MAX_CONTEXT > "$WORK/context.txt"
+(( WEEKLY )) && build_weekly 2>&1 | redact | head -c $WEEKLY_MAX_CONTEXT > "$WORK/weekly.txt"
 ACTIONS=$("$DIR/runbook.sh" list)
 
 cat > "$WORK/prompt.txt" <<EOF
@@ -129,6 +135,8 @@ CONTEXT:
 $(cat "$WORK/context.txt")
 EOF
 
+(( WEEKLY )) && weekly_prompt "$WORK/prompt.txt" "$WORK/weekly.txt"
+
 cat > "$WORK/schema.json" <<'EOF'
 {"type":"object","additionalProperties":false,
  "properties":{
@@ -137,8 +145,8 @@ cat > "$WORK/schema.json" <<'EOF'
      "properties":{"problem":{"type":"string"},"cause":{"type":"string"},"normal":{"type":"boolean"}},
      "required":["problem","cause","normal"]}},
   "proposal":{"type":"object","additionalProperties":false,
-     "properties":{"action":{"type":"string","enum":["none","start_guest","restart_guest","restart_z2m","restart_mqtt"]},
-                   "arg":{"type":"string","description":"VMID pentru *_guest, altfel gol"},
+     "properties":{"action":{"type":"string","enum":["none","start_guest","restart_guest","restart_z2m","restart_mqtt","cleanup"]},
+                   "arg":{"type":"string","description":"VMID pentru *_guest; all, host sau un VMID de LXC pentru cleanup; altfel gol"},
                    "reason":{"type":"string"}},
      "required":["action","arg","reason"]},
   "confidence":{"type":"string","enum":["low","medium","high"]}},
@@ -154,6 +162,13 @@ pct exec $AGY_CT -- install -d -o agy -g agy -m 0700 /home/agy/work/homelab
 pct push $AGY_CT "$WORK/prompt.txt" "$IN/prompt.txt" --perms 0644
 pct push $AGY_CT "$WORK/schema.json" "$IN/schema.json" --perms 0644
 
+# Dupa un `agy update` numele modelelor se pot schimba: daca AGY_MODEL nu mai exista, ia varianta -medium.
+avail=$(pct exec $AGY_CT -- su - agy -c "~/.local/bin/agy models" 2>/dev/null | awk -F"\t" 'NF>1{print $1}')
+if [[ -n $avail ]] && ! grep -qx -- "$MODEL" <<<"$avail"; then
+  new=$(grep -m1 -- "-medium$" <<<"$avail" || head -n1 <<<"$avail")
+  echo "modelul $MODEL nu mai exista in agy; folosesc $new (actualizeaza AGY_MODEL in config.env)"; MODEL=$new
+fi
+
 t0=$(date +%s)
 RAW=$(pct exec $AGY_CT -- su - agy -c "cd ~/work/homelab && timeout 600 ~/.local/bin/agy --sandbox --mode plan --model $MODEL --output-format json --json-schema $IN/schema.json --print-timeout 540s -p \"\$(cat $IN/prompt.txt)\"" 2>&1 | grep -E '^\{' | tail -n 1)
 dur=$(( $(date +%s) - t0 ))
@@ -165,6 +180,11 @@ if [[ -z $RES ]]; then
 else
   A=$(jq -c --arg ts "$(date -Is)" --argjson d "$dur" --argjson usage "$(jq -c '.usage // {}' <<<"$RAW")" \
     '. + {ts:$ts,status:"ok",duration_s:$d,tokens:($usage.total_tokens // null)}' <<<"$RES")
+fi
+
+if (( WEEKLY )); then
+  A=$(jq -c '. + {kind:"weekly"}' <<<"$A")
+  (( DRY )) || [[ $(jq -r .status <<<"$A") != ok ]] || weekly_done
 fi
 
 # ---------- propunerea -> runbook (cere mereu aprobare) ----------

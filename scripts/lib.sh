@@ -25,7 +25,7 @@ CRIT_PCT=95
 CPU_TEMP_WARN=74
 CPU_TEMP_CRIT=80
 AGY_CT=""                  # LXC with the agy CLI (empty = no agy analysis)
-AGY_MODEL=gemini-3.8-flash-medium
+AGY_MODEL=gemini-4-hydrogen-medium
 HOMELAB_DESC="un homelab Proxmox VE"
 UPDATE_COMPONENTS=""       # explicit update rules; everything else is discovered
 UPDATES_EXCLUDE=""         # guest ids to leave out of updates

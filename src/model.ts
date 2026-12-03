@@ -548,6 +548,7 @@ const ACTION_RO: Record<string, string> = {
   update_host: "Actualizează Proxmox",
   rollback_ct: "Revino la snapshot",
   reboot_host: "Repornește Proxmox",
+  cleanup: "Curățenie",
   none: "Nicio acțiune",
 };
 export function actionLabel(a: string): string {

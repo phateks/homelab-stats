@@ -33,7 +33,8 @@ ${MQTT_CT:+restart_mqtt|approve|-|Reporneste brokerul MQTT (LXC $MQTT_CT) - afec
 update_ct|approve|upd|Actualizeaza un container: snapshot inainte, apoi update aplicatie + pachete
 rollback_ct|approve|vmid|Revine un container la ultimul snapshot facut inainte de update
 update_host|approve|-|Actualizeaza Proxmox (apt dist-upgrade), fara restart
-reboot_host|approve|-|Reporneste Proxmox: toate VM-urile si containerele sunt oprite cateva minute"
+reboot_host|approve|-|Reporneste Proxmox: toate VM-urile si containerele sunt oprite cateva minute
+cleanup|approve|cln|Curatenie: cache apt, jurnale, loguri vechi si kernel-uri vechi (all = host + toate LXC-urile, host, sau un LXC)"
 
 policy_of(){ awk -F'|' -v a="$1" '$1==a{print $2}' <<<"$ACTIONS"; }
 argtype_of(){ awk -F'|' -v a="$1" '$1==a{print $3}' <<<"$ACTIONS"; }
@@ -65,6 +66,7 @@ validate(){ # action arg
     vmid) [[ -n $(guest_kind "$arg") ]] || die "$a cere un VMID existent (primit: '$arg')" ;;
     -)    [[ -z $arg ]] || die "$a nu primeste argument" ;;
     upd)  "$DIR/updates.sh" ids | grep -qx -- "$arg" && [[ $arg != host ]] || die "$a: '$arg' nu e un container cu update automat" ;;
+    cln)  [[ $arg == all || $arg == host || $(guest_kind "$arg") == lxc ]] || die "$a: argument = all, host sau un LXC (primit: '$arg')" ;;
   esac
   if [[ $a == start_guest ]]; then
     [[ $(guest_status "$arg") != running ]] || die "guest $arg ruleaza deja"
@@ -104,6 +106,7 @@ execute(){ # action arg -> stdout = rezultat
     update_host)   start_bg update host "${CUR_REASON:-}" "${CUR_BY:-}" "${CUR_APPR:-}" ;;
     rollback_ct)   local snap; snap=$(last_preupdate "$arg")
                    pct rollback "$arg" "$snap" --start 1 && echo "revenit la $snap" ;;
+    cleanup)       "$DIR/cleanup.sh" "$arg" ;;
     reboot_host)   systemd-run --quiet --collect --unit=homelab-reboot --on-active=20 /bin/systemctl reboot \
                      && echo "Proxmox se reporneste in 20 de secunde" ;;
     *)             echo "nimic de executat"; return 1 ;;
@@ -171,7 +174,7 @@ cmd_run(){
   local p
   p=$(jq -nc --arg id "$id" --arg ts "$(now)" --arg a "$a" --arg arg "$arg" --arg reason "$reason" --arg by "$by" \
     --arg desc "$(desc_of "$a")" \
-    --arg target "$( [[ -n $arg ]] && echo "$arg $(guest_name "$arg")" || echo "")" \
+    --arg target "$( [[ -n $arg ]] && { [[ -n $(guest_kind "$arg") ]] && echo "$arg $(guest_name "$arg")" || echo "$arg"; } )|| echo "")" \
     '{id:$id,ts:$ts,action:$a,arg:$arg,target:$target,desc:$desc,reason:$reason,by:$by}')
   echo "$p" > "$PENDING/$id.json"
   echo "$p" | mqtt_pub homelab/actions/pending 0

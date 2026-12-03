@@ -177,7 +177,18 @@ export function pendingTpl(p: PendingAction, sent: string | undefined, onDecide:
   </div>`;
 }
 
-export function agyTpl(a: AgyResult): TemplateResult {
+/** Cleanup request button: idle -> "Curăță", then "cerut…" / "de aprobat" until the approval is decided. */
+export type CleanState = "idle" | "requested" | "pending";
+export function cleanBtnTpl(state: CleanState, onRequest: (e: Event) => void, label = "Curăță"): TemplateResult {
+  if (state === "pending") return html`<span class="muted">de aprobat</span>`;
+  if (state === "requested") return html`<span class="muted">cerut…</span>`;
+  return html`<button class="btn sm warnb" title="Cache apt, jurnale, loguri vechi și kernel-uri vechi (host + LXC). Cere aprobare." @click=${onRequest}>
+    <ha-icon icon="mdi:broom"></ha-icon>${label}
+  </button>`;
+}
+const isCleanFinding = (problem: string) => /^cur[aă][tț]enie/i.test(problem.trim());
+
+export function agyTpl(a: AgyResult, clean?: { state: CleanState; onRequest: (e: Event) => void }): TemplateResult {
   const conf: Record<string, string> = { high: "încredere mare", medium: "încredere medie", low: "încredere mică" };
   return html`<div class="agy ${a.status !== "ok" ? "err" : ""}">
     <div class="agy-sum">${a.summary ?? "—"}</div>
@@ -187,6 +198,7 @@ export function agyTpl(a: AgyResult): TemplateResult {
             (f) => html`<div class="agy-find">
               <span class="pill ${f.normal ? "ok" : "warn"}">${f.normal ? "normal" : "de verificat"}</span>
               <span><b>${f.problem}</b> — ${f.cause}</span>
+              ${clean && !f.normal && isCleanFinding(f.problem) ? html`<span class="agy-act">${cleanBtnTpl(clean.state, clean.onRequest)}</span>` : nothing}
             </div>`
           )}
         </div>`

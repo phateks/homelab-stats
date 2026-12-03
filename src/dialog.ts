@@ -4,7 +4,7 @@ import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { agyTpl, firmwareRowTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, cleanBtnTpl, CleanState, firmwareRowTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { HomelabCardConfig, isActionable, worst } from "./types";
 import { DETAIL_ICONS, DETAIL_TITLES, DetailView, detailSub, detailView, internetHistoryIds } from "./details";
 
@@ -452,8 +452,15 @@ export class HomelabStatsDialog extends LitElement {
     </div>`;
   }
 
+  private cleanState(m: Model): CleanState {
+    const key = "cleanup:all";
+    if (m.pending.some((p) => `${p.action}:${p.arg ?? ""}` === key)) return "pending";
+    return this.requested.has(key) ? "requested" : "idle";
+  }
+
   private actions(m: Model): TemplateResult {
     const a = m.agy;
+    const clean = { state: this.cleanState(m), onRequest: (e: Event) => this.request("cleanup", "all", e) };
     return html`
       ${blockHead("mdi:wrench-clock", "De aprobat", "", m.pending.length ? `${m.pending.length}` : "nimic", m.pending.length ? "warn" : "ok")}
       ${m.pending.length
@@ -464,7 +471,16 @@ export class HomelabStatsDialog extends LitElement {
         ? html`<div>
             ${blockHead("mdi:robot-outline", "Ultima analiză agy", "", shortWhen(a.ts), a.status === "ok" ? "" : "warn")}
             ${agyOld(a, m) ? html`<div class="muted">Făcută înaintea ultimei verificări (${m.reportWhen.text}); poate fi depășită.</div>` : nothing}
-            <div class=${agyOld(a, m) ? "agy old" : ""}>${agyTpl(a)}</div>
+            <div class=${agyOld(a, m) ? "agy old" : ""}>${agyTpl(a, m.allowed.some((x) => x.action === "cleanup") ? clean : undefined)}</div>
+          </div>`
+        : nothing}
+      ${m.allowed.some((x) => x.action === "cleanup")
+        ? html`<div>
+            ${blockHead("mdi:broom", "Întreținere")}
+            <div class="maint">
+              <span>Curățenie pe Proxmox și în containere: cache apt, jurnale, loguri vechi, kernel-uri vechi. Cere aprobare.</span>
+              ${cleanBtnTpl(clean.state, clean.onRequest)}
+            </div>
           </div>`
         : nothing}
       <div>

@@ -228,6 +228,9 @@ export const shared = css`
   .agy-finds { display: flex; flex-direction: column; gap: 4px; }
   .agy-find { display: flex; gap: 7px; align-items: baseline; font-size: 12px; color: var(--hc-sub); line-height: 1.35; }
   .agy-find b { color: var(--hc-txt); font-weight: 600; }
+  .agy-act { margin-left: auto; flex: none; align-self: center; }
+  .maint { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--hc-sub); }
+  .maint span:first-child { flex: 1; }
   .pill { flex: none; font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 5px; }
   .pill.ok { color: var(--hc-ok); background: color-mix(in srgb, var(--hc-ok) 14%, transparent); }
   .pill.warn { color: var(--hc-warn); background: color-mix(in srgb, var(--hc-warn) 14%, transparent); }
