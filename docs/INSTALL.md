@@ -64,7 +64,7 @@ If only the node shows up, Privilege Separation was left ticked: edit the token 
 
 Pick **one**:
 
-- **You have UniFi** (UCG, UDM, Gateway Lite…): add the built-in **UniFi Network** integration. In UniFi, create a local admin for it first (*UniFi OS → Admins & Users → Create New Admin*, *Restrict to local access only*, role *Super Admin* or *Site Admin*). Then *Settings → Devices & services → Add integration → UniFi Network*, with the gateway IP and that user. The card finds the gateway, its WAN latency and your WiFi networks on its own.
+- **You have UniFi** (UCG, UDM, Gateway Lite…): add the built-in **UniFi Network** integration. In UniFi, create a local admin for it first (*UniFi OS → Admins & Users → Create New Admin*, *Restrict to local access only*, role *Super Admin* or *Site Admin*). Then *Settings → Devices & services → Add integration → UniFi Network*, with the gateway IP and that user. The card finds the gateway, its WAN latency and your WiFi networks on its own. Keep *Track network clients* on in the integration's options: the access point windows use those trackers to show the WiFi clients per network and band. If a device's ports or other entities don't show up after a Home Assistant update, see *Which entities belong to a device* in the README.
 - **Any other router**: add the built-in **Ping (ICMP)** integration: *Add integration → Ping (ICMP)*, Host `1.1.1.1`. Then open the new device and **enable** the sensor *Round trip time average* (it is disabled by default: click it → ⚙️ → *Enabled* → Update).
 
 ### A3. Install the card

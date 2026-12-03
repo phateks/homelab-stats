@@ -216,9 +216,35 @@ entity: sensor.homelab_check_homelab_status
 # remote:   { show: false }   # hide a tile (each of the four takes `show`)
 # guests: auto         # or a list of Proxmox VE *_status binary_sensors
 # unifi: auto          # or a list of UniFi *_clients sensors
+# devices:             # corrections for a device's entities (see "Which entities belong to a device")
+#   sensor.usw_ultra_60w_clients:
+#     include: ["sensor.usw_ultra_60w_poe_out_*"]
+#     exclude: ["sensor.usw_ultra_60w_poe_out_data_poe_power_7"]
 ```
 
-Everything is also available in the visual editor.
+Everything is also available in the visual editor, except `devices` (YAML only).
+
+### Which entities belong to a device
+
+The windows of the gateways, switches and access points show what the card finds for each device. Nothing is hard-coded per device: the card reads Home Assistant's entity and device registry and applies these rules, in order:
+
+1. the entities on the device itself;
+2. the entities on its **child devices**. Since Home Assistant 2026.12 the UniFi integration puts every switch and gateway port on its own child device (PoE power, PoE on/off, port on/off, power cycle, link speed), so they are no longer on the switch's device;
+3. UniFi entities whose id starts with the device's name (`sensor.usw_ultra_60w_…`), in case the frontend doesn't expose the parent link of a child device;
+4. your corrections in `devices`, keyed by the device's `<x>_clients` sensor: `include` adds entities, `exclude` takes some away. Both accept entity ids or patterns with `*`.
+
+What the card then looks for among them, by the end of the entity id:
+
+| What | Entities |
+|---|---|
+| State, CPU, RAM, uptime, temperature | `sensor.*_state`, `*_cpu_utilization`, `*_memory_utilization`, `*_uptime`, `*_temperature` |
+| PoE ports (switch) | `sensor.*_poe_power[_N]`, with `switch.*_poe[_N]` (PoE on/off), `switch.*[_N]` (port on/off), `button.*_power_cycle[_N]`, `sensor.*_link_speed[_N]` |
+| Ports (gateway) | `sensor.*_port_N_link_speed` |
+| LED, firmware, restart | `light.*_led`, `update.*`, `button.*_restart` |
+| WiFi networks (gateway) | the UniFi WLAN devices of the same integration, with their clients sensor |
+| WiFi clients (access point) | UniFi client trackers (`device_tracker.*`) connected to the AP: attributes `ap_mac` (matched with the AP's MAC), `essid` and `radio`; shown per network and band (2.4 / 5 / 6 GHz) |
+
+If an integration update moves or renames entities again, add them with `devices.<sensor>.include` until the card is updated.
 
 ## Build
 

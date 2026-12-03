@@ -1,6 +1,6 @@
 import { html, nothing, svg, TemplateResult } from "lit";
 import { HomeAssistant } from "custom-card-helpers";
-import { chipLabel, GatewayCfg, HomelabCardConfig, Sev } from "./types";
+import { chipLabel, DeviceCfg, GatewayCfg, HomelabCardConfig, Sev } from "./types";
 import { Model, requestAction, stateLabel } from "./model";
 import { blockHead } from "./render";
 
@@ -25,7 +25,7 @@ const NO_VALUE = new Set(["unavailable", "unknown", ""]);
 const OK_STATES = new Set(["connected", "online", "on"]);
 
 type Reg = Record<string, { device_id?: string; platform?: string; hidden?: boolean }>;
-type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string; model?: string; parent_device_id?: string | null; via_device_id?: string | null }>;
+type Devs = Record<string, { config_entries?: string[]; connections?: [string, string][]; identifiers?: [string, string][]; name?: string; name_by_user?: string; model?: string; parent_device_id?: string | null; via_device_id?: string | null }>;
 const isWlan = (d?: { model?: string }) => /wlan/i.test(d?.model ?? "");
 
 /** Everything a detail view needs, plus the actions it can trigger. */
@@ -63,25 +63,44 @@ function num(h: HomeAssistant, id?: string): number | undefined {
   const n = parseFloat(s.state);
   return isNaN(n) ? undefined : n;
 }
+/** Corrections from the card config for the device behind `id` (keyed by its `<x>_clients` sensor). */
+let deviceCfg: Record<string, DeviceCfg> = {};
+const glob = (pattern: string) => new RegExp(`^${pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+function cfgFor(h: HomeAssistant, id: string): DeviceCfg | undefined {
+  if (deviceCfg[id]) return deviceCfg[id];
+  // the same device may be reached through another of its entities (cpu, state, ...)
+  const r = reg(h);
+  const dev = r[id]?.device_id;
+  const key = Object.keys(deviceCfg).find((k) => !!dev && r[k]?.device_id === dev);
+  return key ? deviceCfg[key] : undefined;
+}
+
 /**
- * All entities on the same HA device as `id`, plus those on its child devices.
- * Since HA 2026.12 integrations can split a device into child devices (UniFi: one per switch/gateway
- * port, with the PoE, power-cycle, link-speed and port switches), so the ports are no longer on the
- * switch's own device.
+ * All entities of the device behind `id`. Rules, in order:
+ *  1. the entities on its HA device;
+ *  2. the entities on its child devices (HA 2026.12+: UniFi puts each switch/gateway port on its own child device);
+ *  3. UniFi entities whose id starts with the device's name (sensor.usw_ultra_60w_…), in case the frontend
+ *     doesn't expose the parent link;
+ *  4. `devices.<clients sensor>.include` from the card config, minus `exclude`.
  */
 function siblings(h: HomeAssistant, id?: string): string[] {
   const r = reg(h);
   const d = devs(h);
   const dev = id ? r[id]?.device_id : undefined;
-  if (!dev) return [];
-  const family = new Set([dev]);
-  for (const [devId, dv] of Object.entries(d)) if (dv.parent_device_id === dev) family.add(devId);
-  // If the frontend doesn't expose parent_device_id: UniFi names the port entities after the parent device
-  // (sensor.usw_ultra_60w_poe_out_data_poe_power_3), so take the same integration + the device's entity prefix.
-  const platform = r[id!]?.platform;
-  const stem = platform === "unifi" ? id!.split(".")[1]?.replace(/_(clients|cpu_utilization|memory_utilization|state|uptime)$/, "") : "";
+  if (!id) return [];
+  const family = new Set(dev ? [dev] : []);
+  if (dev) for (const [devId, dv] of Object.entries(d)) if (dv.parent_device_id === dev) family.add(devId);
+  const platform = r[id]?.platform;
+  const stem = platform === "unifi" ? id.split(".")[1]?.replace(/_(clients|cpu_utilization|memory_utilization|state|uptime)$/, "") : "";
   const sameStem = (e: string) => !!stem && r[e].platform === platform && e.split(".")[1].startsWith(`${stem}_`);
-  return Object.keys(r).filter((e) => !r[e].hidden && (family.has(r[e].device_id ?? "") || sameStem(e)));
+  const found = new Set(Object.keys(r).filter((e) => !r[e].hidden && (family.has(r[e].device_id ?? "") || sameStem(e))));
+  const cfg = cfgFor(h, id);
+  if (cfg?.include?.length) {
+    const inc = cfg.include.map(glob);
+    for (const e of new Set([...Object.keys(r), ...Object.keys(h.states)])) if (inc.some((re) => re.test(e))) found.add(e);
+  }
+  const exc = (cfg?.exclude ?? []).map(glob);
+  return [...found].filter((e) => !exc.some((re) => re.test(e)));
 }
 function pick(ids: string[], re: RegExp): string | undefined {
   return ids.find((e) => re.test(e));
@@ -413,6 +432,34 @@ function fwBar(c: DetailCtx, sib: string[]): TemplateResult {
 /** The PoE port whose popup is open (entity id of its power sensor). */
 let portPopup = "";
 
+/**
+ * WiFi clients of an access point, from the UniFi client trackers (attributes ap_mac / essid / radio),
+ * matched by the AP's MAC in the device registry. Empty for switches and gateways without clients.
+ */
+function apClientsTpl(h: HomeAssistant, clientsId: string): TemplateResult | typeof nothing {
+  const r = reg(h);
+  const dev = r[clientsId]?.device_id;
+  const mac = (dev ? devs(h)[dev]?.connections ?? [] : []).find((x) => x[0] === "mac")?.[1]?.toLowerCase();
+  if (!mac) return nothing;
+  const cl = Object.keys(h.states)
+    .filter((e) => e.startsWith("device_tracker.") && r[e]?.platform === "unifi")
+    .map((e) => h.states[e])
+    .filter((s) => s.state === "home" && !s.attributes.is_wired && String(s.attributes.ap_mac ?? "").toLowerCase() === mac);
+  if (!cl.length) return nothing;
+  const BAND: Record<string, string> = { ng: "2.4 GHz", na: "5 GHz", "6e": "6 GHz" };
+  const bands = (l: typeof cl) => {
+    const m = new Map<string, number>();
+    for (const s of l) { const k = BAND[String(s.attributes.radio)] ?? String(s.attributes.radio ?? "?"); m.set(k, (m.get(k) ?? 0) + 1); }
+    return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `${k}: ${n}`).join(" · ");
+  };
+  const bySsid = new Map<string, typeof cl>();
+  for (const s of cl) { const k = String(s.attributes.essid ?? "?"); bySsid.set(k, [...(bySsid.get(k) ?? []), s]); }
+  return html`${blockHead("mdi:wifi", "Clienți WiFi", "live", bands(cl))}
+    ${[...bySsid].sort((a, b) => a[0].localeCompare(b[0])).map(([ssid, l]) =>
+      row(ssid, html`<span title=${l.map((s) => String(s.attributes.friendly_name ?? s.entity_id)).sort().join("\n")}>${l.length} ${l.length === 1 ? "client" : "clienți"}<span class="muted"> · ${bands(l)}</span></span>`)
+    )}`;
+}
+
 /** A UniFi switch or access point: state, firmware, PoE ports, LED. */
 function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
   const h = c.hass;
@@ -528,6 +575,7 @@ function devicePanel(c: DetailCtx, clientsId: string): TemplateResult {
             return row(`Port ${i + 1}`, v ? (v >= 1000 ? `${fmt(v / 1000, v % 1000 ? 1 : 0)} Gbps` : `${fmt(v)} Mbps`) : html`<span class="muted">neconectat</span>`);
           })}`
       : nothing}
+    ${apClientsTpl(h, clientsId)}
     ${led
       ? html`${blockHead("mdi:led-on", "LED", "", "")}
           ${row("LED dispozitiv", html`<button class="btn sm" @click=${(e: Event) => { e.stopPropagation(); c.onPress(led, "light"); }}>${ledOn ? "Pornit" : "Oprit"}</button>`)}`
@@ -594,6 +642,7 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
 }
 
 export function detailView(v: DetailView, c: DetailCtx): TemplateResult {
+  deviceCfg = c.config.devices ?? {};
   if (v === "internet") return internetView(c);
   if (v === "proxmox") return proxmoxView(c);
   if (v === "gateway") return gatewayView({ ...c, view: v, title: c.title || "UCG Ultra" }, (c.config.gateway ?? {}), false);

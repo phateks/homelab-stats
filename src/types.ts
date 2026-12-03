@@ -103,6 +103,13 @@ export interface InternetCfg { latency?: string; status?: string; show?: boolean
 export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string; show?: boolean }
 export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string; show?: boolean }
 
+/**
+ * Manual corrections for one device (gateway, switch, access point), keyed by its `<x>_clients` sensor.
+ * The card finds a device's entities itself (its HA device, its child devices, UniFi entities named after it);
+ * `include` adds entities, `exclude` removes some. Both take entity ids or patterns with `*`.
+ */
+export interface DeviceCfg { include?: string[]; exclude?: string[] }
+
 export interface HomelabCardConfig {
   type: string;
   /** Daily report sensor published by homelab-check over MQTT. */
@@ -126,6 +133,8 @@ export interface HomelabCardConfig {
   sparklines?: boolean;
   /** Extra blocks shown when the dashboard does not give the card a fixed height (masonry). */
   blocks?: number;
+  /** Per-device corrections of the auto-detected entities, keyed by the device's `<x>_clients` sensor. */
+  devices?: Record<string, DeviceCfg>;
   /** Entity ids (or names) to leave out of guests / UniFi devices, e.g. a removed access point. */
   ignore?: string[];
   /** Fixed card height (px number or CSS length). Overrides the Sections rows; content adapts to it. */

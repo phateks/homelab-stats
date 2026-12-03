@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.7.1] - 2026-12-04
+### Added
+- WiFi clients per network and band in the access point windows (UniFi client trackers).
+- `devices` option: per-device `include` / `exclude` corrections (ids or `*` patterns) on top of the automatic detection.
+### Docs
+- README section *Which entities belong to a device*: detection rules and entity patterns; INSTALL notes client tracking.
+
+## [1.7.0] - 2026-12-04
+- Same code as 1.6.1 (published before the 1.7 changes were pushed); use 1.7.1.
+
 ## [1.6.1] - 2026-12-03
 ### Fixed
 - UniFi PoE ports and gateway ports missing since Home Assistant 2026.12 (ports moved to child devices); the card now includes child-device entities.
