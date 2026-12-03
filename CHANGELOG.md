@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.6.1] - 2026-12-03
+### Fixed
+- UniFi PoE ports and gateway ports missing since Home Assistant 2026.12 (ports moved to child devices); the card now includes child-device entities.
+
 ## [1.6.0] - 2026-12-03
 ### Added
 - Frigate updates from the card (`frigate` update method, `scripts/frigate.sh`): pull, config + database backup, new version, wait for every camera, automatic rollback if it doesn't come up; `rollback_ct` returns to the previous version and config.

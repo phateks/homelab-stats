@@ -25,7 +25,7 @@ const NO_VALUE = new Set(["unavailable", "unknown", ""]);
 const OK_STATES = new Set(["connected", "online", "on"]);
 
 type Reg = Record<string, { device_id?: string; platform?: string; hidden?: boolean }>;
-type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string; model?: string }>;
+type Devs = Record<string, { config_entries?: string[]; identifiers?: [string, string][]; name?: string; name_by_user?: string; model?: string; parent_device_id?: string | null; via_device_id?: string | null }>;
 const isWlan = (d?: { model?: string }) => /wlan/i.test(d?.model ?? "");
 
 /** Everything a detail view needs, plus the actions it can trigger. */
@@ -63,12 +63,25 @@ function num(h: HomeAssistant, id?: string): number | undefined {
   const n = parseFloat(s.state);
   return isNaN(n) ? undefined : n;
 }
-/** All entities on the same HA device as `id`. */
+/**
+ * All entities on the same HA device as `id`, plus those on its child devices.
+ * Since HA 2026.12 integrations can split a device into child devices (UniFi: one per switch/gateway
+ * port, with the PoE, power-cycle, link-speed and port switches), so the ports are no longer on the
+ * switch's own device.
+ */
 function siblings(h: HomeAssistant, id?: string): string[] {
   const r = reg(h);
+  const d = devs(h);
   const dev = id ? r[id]?.device_id : undefined;
   if (!dev) return [];
-  return Object.keys(r).filter((e) => r[e].device_id === dev && !r[e].hidden);
+  const family = new Set([dev]);
+  for (const [devId, dv] of Object.entries(d)) if (dv.parent_device_id === dev) family.add(devId);
+  // If the frontend doesn't expose parent_device_id: UniFi names the port entities after the parent device
+  // (sensor.usw_ultra_60w_poe_out_data_poe_power_3), so take the same integration + the device's entity prefix.
+  const platform = r[id!]?.platform;
+  const stem = platform === "unifi" ? id!.split(".")[1]?.replace(/_(clients|cpu_utilization|memory_utilization|state|uptime)$/, "") : "";
+  const sameStem = (e: string) => !!stem && r[e].platform === platform && e.split(".")[1].startsWith(`${stem}_`);
+  return Object.keys(r).filter((e) => !r[e].hidden && (family.has(r[e].device_id ?? "") || sameStem(e)));
 }
 function pick(ids: string[], re: RegExp): string | undefined {
   return ids.find((e) => re.test(e));
