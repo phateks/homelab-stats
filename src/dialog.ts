@@ -4,7 +4,7 @@ import { HomeAssistant } from "custom-card-helpers";
 import { REPORT_GROUPS } from "./types";
 import { decideAction, Model, requestAction, shortWhen } from "./model";
 import { tokens, shared } from "./styles";
-import { agyTpl, cleanBtnTpl, CleanState, firmwareRowTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
+import { agyTpl, cleanBtnTpl, CleanCtl, firmwareRowTpl, reportVerdict, verdictTpl, blockHead, updateRowTpl, updatesSummary, checkChip, groupChecks, guestChip, historyRowTpl, historyTpl, netChip, pendingTpl, problemTpl, streak, tileTpl } from "./render";
 import { HomelabCardConfig, isActionable, worst } from "./types";
 import { DETAIL_ICONS, DETAIL_TITLES, DetailView, detailSub, detailView, internetHistoryIds } from "./details";
 
@@ -452,15 +452,27 @@ export class HomelabStatsDialog extends LitElement {
     </div>`;
   }
 
-  private cleanState(m: Model): CleanState {
-    const key = "cleanup:all";
-    if (m.pending.some((p) => `${p.action}:${p.arg ?? ""}` === key)) return "pending";
-    return this.requested.has(key) ? "requested" : "idle";
+  /** When the card asked for a cleanup (0 = not asked); cleared by the pending item or the result. */
+  @state() private cleanAskedAt = 0;
+
+  private cleanCtl(m: Model): CleanCtl {
+    const last = m.history.find((h) => h.action === "cleanup" && h.ok && !h.ignored_by);
+    const lastAt = last ? Date.parse(last.ts) : 0;
+    const onRequest = (e: Event) => {
+      this.cleanAskedAt = Date.now();
+      void this.request("cleanup", "all", e);
+    };
+    if (m.pending.some((p) => p.action === "cleanup")) return { state: "pending", onRequest, last };
+    // asked from the card, no answer from Proxmox yet (give up after 2 min so the button comes back)
+    if (this.cleanAskedAt > lastAt && Date.now() - this.cleanAskedAt < 120_000) return { state: "requested", onRequest, last };
+    // just done: no button for an hour, so it isn't approved twice by mistake
+    if (last && Date.now() - lastAt < 3_600_000) return { state: "done", onRequest, last };
+    return { state: "idle", onRequest, last };
   }
 
   private actions(m: Model): TemplateResult {
     const a = m.agy;
-    const clean = { state: this.cleanState(m), onRequest: (e: Event) => this.request("cleanup", "all", e) };
+    const clean = this.cleanCtl(m);
     return html`
       ${blockHead("mdi:wrench-clock", "De aprobat", "", m.pending.length ? `${m.pending.length}` : "nimic", m.pending.length ? "warn" : "ok")}
       ${m.pending.length
@@ -479,7 +491,7 @@ export class HomelabStatsDialog extends LitElement {
             ${blockHead("mdi:broom", "Întreținere")}
             <div class="maint">
               <span>Curățenie pe Proxmox și în containere: cache apt, jurnale, loguri vechi, kernel-uri vechi. Cere aprobare.</span>
-              ${cleanBtnTpl(clean.state, clean.onRequest)}
+              ${cleanBtnTpl(clean)}
             </div>
           </div>`
         : nothing}

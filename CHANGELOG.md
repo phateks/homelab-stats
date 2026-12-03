@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.5.1] - 2026-12-03
+### Fixed
+- After a cleanup the card shows when it ran and how much it freed (agy finding marked "rezolvat", Întreținere block without a button for an hour) instead of offering it again.
+- New `homelab_action_clear` automation in `examples/actions-automations.yaml`: the phone approval notification is cleared once the action is decided, from the phone or the card.
+
 ## [1.5.0] - 2026-12-03
 ### Added
 - Weekly agy report (Monday and Friday by default, `WEEKLY_DAYS`): updates done and pending, every VM/container, cleanup candidates, backups against the Proxmox backup jobs, snapshots and SMART on every drive (compared week to week). Shown as six findings in the Actions tab; phone notification titled "raport săptămânal".
