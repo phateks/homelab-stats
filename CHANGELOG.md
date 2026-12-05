@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.8.0] - 2026-12-05
+### Added
+- WAN monitor (`wan-monitor.sh`, `homelab-wan.service`): traffic, data usage, WAN port, speedtest, outages and OpenVPN from the UniFi gateway API, over MQTT.
+- Internet tile: live ↓/↑, today's usage, VPN clients, 24h outages; download sparkline. Internet window: traffic graph, usage, WAN port, speedtest, outages, VPN, ISP and public IP.
+- Morning check: WAN outages (24h), new WAN port errors, WAN monitor stopped.
+
 ## [1.7.1] - 2026-12-04
 ### Added
 - WiFi clients per network and band in the access point windows (UniFi client trackers).

@@ -30,7 +30,7 @@ A compact Home Assistant card for a homelab: internet, Proxmox, UniFi gateways a
 
 ## What it shows
 
-**Always:** title, status badge and four live tiles — Internet (WAN latency), Proxmox (CPU, RAM bar), main UniFi gateway (temperature, CPU, clients) and a remote UniFi site (online/offline). Optional 24h sparklines in the tiles.
+**Always:** title, status badge and four live tiles — Internet (WAN latency; with the WAN monitor also live download/upload, today's data usage and VPN clients), Proxmox (CPU, RAM bar), main UniFi gateway (temperature, CPU, clients) and a remote UniFi site (online/offline). Optional 24h sparklines in the tiles.
 
 **When there is room**, blocks are added in priority order while they fit:
 
@@ -160,6 +160,29 @@ Results: `/var/log/homelab-check/agy/YYYY-MM-DD.json`, `sensor.homelab_check_hom
 /opt/homelab-check/agy-analyze.sh --force --dry-run   # see exactly what agy would receive
 ```
 
+## WAN monitor (Proxmox host, optional, UniFi gateways)
+
+`scripts/wan-monitor.sh` runs as `homelab-wan.service` and reads the local API of the UniFi gateway (UCG, UDM, UXG…): traffic every 10 s, the rest every minute. It publishes to MQTT and Home Assistant creates the sensors through discovery:
+
+| Entity | What |
+|---|---|
+| `sensor.homelab_check_wan` | `online` / `degradat` / `offline`, with the details as attributes: ISP, connection type, public IP, WAN uptime, 24h availability and latency per monitor, WAN port (speed, duplex, errors, drops), last speedtest of the gateway, WAN outages of the last 7 days, OpenVPN server and connected clients, site-to-site VPN, data usage today / this month / last 31 days |
+| `sensor.homelab_check_wan_download`, `_upload` | live traffic in Mbit/s (24h graph in the Internet window, sparkline in the tile) |
+| `sensor.homelab_check_wan_azi`, `_luna` | data used today / this month in GB (`total_increasing`, usable in the Energy-style statistics) |
+
+Data usage is computed from the WAN port counters, so it keeps counting across gateway restarts; the month starts counting from the day the monitor was installed. Outages are detected by polling the WAN state every 10 s. The morning check adds *Căderi WAN (24h)*, *Port WAN* (new errors since the last check) and warns if the monitor stopped.
+
+Turn it on with a local UniFi account (*Settings → Admins & Users → Create New Admin*, *Restrict to local access only*; *View Only* is enough):
+
+```bash
+install -m 600 /opt/homelab-check/unifi.env.example /opt/homelab-check/unifi.env
+nano /opt/homelab-check/unifi.env        # UNIFI_HOST, UNIFI_USER, UNIFI_PASS
+systemctl enable --now homelab-wan.service
+journalctl -u homelab-wan -f             # "login ok"
+```
+
+After repeated wrong passwords UniFi OS blocks the account for a while; the monitor waits 5 minutes between failed logins so it never makes that worse. The card finds the sensors on its own; set `internet: { wan, down, up }` only if you renamed them.
+
 ## Updates (Proxmox host and containers)
 
 `scripts/updates.sh check` runs inside the 08:00 check and adds an `updates` list to the report: for each component the installed and latest version (from GitHub releases or apt) and the number of pending OS packages (and how many are security updates). They show in the card (*Updates* block) and in the popup (*Actions* tab), each with an **Update** button.
@@ -210,6 +233,7 @@ entity: sensor.homelab_check_homelab_status
 # theme: auto          # auto | dark | light
 # Tiles: leave them out and the card finds the entities itself (see "Using it with your own setup").
 # internet: { latency: sensor.ucg_phat_cloudflare_wan_latency, status: sensor.ucg_phat_state }
+# internet: { wan: sensor.homelab_check_wan, down: sensor.homelab_check_wan_download, up: sensor.homelab_check_wan_upload }   # WAN monitor (found automatically)
 # proxmox:  { cpu: sensor.proxmox_cpu_usage, memory: sensor.proxmox_memory_usage_percentage, status: binary_sensor.proxmox_status }
 # gateway:  { name: UCG Ultra, temp: ..., cpu: ..., clients: ..., status: ... }
 # remote:   { name: Dobro, temp: ..., cpu: ..., clients: ..., status: ... }

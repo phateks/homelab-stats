@@ -99,7 +99,40 @@ export interface AgyResult {
 }
 
 /** `show`: force a tile on or off. Unset: shown when at least one of its entities exists. */
-export interface InternetCfg { latency?: string; status?: string; show?: boolean }
+/**
+ * `wan`, `down`, `up`: sensors published by scripts/wan-monitor.sh (homelab-wan.service) from the UniFi gateway API:
+ * WAN state with details (ISP, IP, port, speedtest, outages, VPN, data usage) and live download / upload in Mbit/s.
+ */
+export interface InternetCfg { latency?: string; status?: string; wan?: string; down?: string; up?: string; show?: boolean }
+
+/** Attributes of sensor.homelab_check_wan (homelab/wan/state). */
+export interface WanInfo {
+  ts?: string;
+  status?: string;
+  isp?: string | null;
+  ip?: string | null;
+  type?: string | null;
+  uptime_s?: number | null;
+  availability?: number | null;
+  latency?: number | null;
+  monitors?: { target: string; latency?: number; availability?: number }[];
+  down?: number;
+  up?: number;
+  peak24?: { down?: number; up?: number };
+  usage?: { today?: { rx: number; tx: number }; month?: { rx: number; tx: number } };
+  days?: { d: string; rx: number; tx: number }[];
+  port?: { idx?: number; name?: string; speed?: number; full_duplex?: boolean; media?: string; up?: boolean;
+    rx_errors?: number; tx_errors?: number; rx_dropped?: number; tx_dropped?: number };
+  speedtest?: { down?: number; up?: number; ping?: number; at?: string; status?: string } | null;
+  outages?: { ts: string; t?: number; duration_s: number }[];
+  outages_24h?: number;
+  vpn?: {
+    openvpn?: { name: string; enabled: boolean }[];
+    active?: number;
+    clients?: { name: string; ip?: string | null; since?: number | string | null; uptime?: number | null; rx?: number | null; tx?: number | null }[];
+    site_to_site?: { active?: number; inactive?: number };
+  };
+}
 export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string; show?: boolean }
 export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string; show?: boolean }
 
@@ -155,7 +188,13 @@ export const DEFAULTS = {
   stale_hours: 26,
   sparklines: true,
   blocks: 3,
-  internet: { latency: "sensor.ucg_phat_cloudflare_wan_latency", status: "sensor.ucg_phat_state" },
+  internet: {
+    latency: "sensor.ucg_phat_cloudflare_wan_latency",
+    status: "sensor.ucg_phat_state",
+    wan: "sensor.homelab_check_wan",
+    down: "sensor.homelab_check_wan_download",
+    up: "sensor.homelab_check_wan_upload",
+  },
   proxmox: {
     cpu: "sensor.proxmox_cpu_usage",
     memory: "sensor.proxmox_memory_usage_percentage",

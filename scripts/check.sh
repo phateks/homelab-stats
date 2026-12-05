@@ -78,6 +78,22 @@ pg=$(ping -c3 -W2 -q "$PING_HOST" 2>/dev/null | awk -F/ '/rtt/{print int($5)}')
 if [[ -z $pg ]]; then add internet "Internet" crit "offline"
 else st=ok; (( pg > 100 )) && st=warn; add internet "Internet" "$st" "${pg} ms"; fi
 
+# --- WAN (homelab-wan.service: API-ul gateway-ului UniFi) — doar daca e configurat (unifi.env)
+if [[ -r $DIR/unifi.env ]]; then
+  W=/var/lib/homelab-check/wan-last.json
+  if ! systemctl is-active --quiet homelab-wan.service; then add wan_monitor "Monitor WAN" warn "oprit" "homelab-wan.service nu ruleaza (verifica unifi.env si journalctl -u homelab-wan)"
+  elif [[ ! -s $W ]] || (( $(date +%s) - $(stat -c %Y "$W") > 600 )); then add wan_monitor "Monitor WAN" warn "fara date" "nu a mai citit gateway-ul de peste 10 minute"
+  else
+    n=$(jq -r '.outages_24h // 0' "$W"); secs=$(jq -r '[.outages[]? | select((.t // 0) >= (now - 86400)) | .duration_s] | add // 0' "$W")
+    st=ok; (( n > 0 )) && st=warn; (( n >= 5 || secs >= 1800 )) && st=crit
+    add wan_outages "Caderi WAN (24h)" "$st" "$n" "$( (( n > 0 )) && echo "offline in total $((secs/60)) min $((secs%60)) s; ultima: $(jq -r '.outages[0].ts' "$W")")"
+    E=/var/lib/homelab-check/wan-port-errors; cur=$(jq -r '[.port.rx_errors,.port.tx_errors,.port.rx_dropped,.port.tx_dropped] | map(. // 0) | add' "$W")
+    prev=$(cat "$E" 2>/dev/null || echo "$cur"); echo "$cur" > "$E"
+    d=$(( cur > prev ? cur - prev : 0 )); st=ok; (( d > 0 )) && st=warn; (( d > 1000 )) && st=crit
+    add wan_port "Port WAN" "$st" "$(jq -r '"\(.port.speed // "?") Mbps\(if .port.full_duplex then " FD" else "" end)"' "$W")" "$( (( d > 0 )) && echo "$d erori/pierderi noi de la verificarea anterioara")"
+  fi
+fi
+
 # --- Home Assistant
 if [[ -n $HA_URL ]]; then
   hc=$(curl -s -o /dev/null -w '%{http_code}' -m5 "$HA_URL/manifest.json")

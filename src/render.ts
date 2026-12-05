@@ -10,6 +10,7 @@ export function tileTpl(t: Tile, spark?: number[]): TemplateResult {
     <div class="tile-lbl"><ha-icon icon=${t.icon}></ha-icon>${t.label}${t.badge ? html`<span class="tile-badge">${t.badge}</span>` : nothing}</div>
     <div class="tile-val ${t.valueClass ?? ""}">${t.value}${t.unit ? html`<span class="u">${t.unit}</span>` : nothing}</div>
     <div class="tile-sub">${t.sub}</div>
+    ${t.sub2 ? html`<div class="tile-sub tile-sub2">${t.sub2}</div>` : nothing}
     ${t.bar !== undefined
       ? html`<div class="bar"><i style="width:${Math.min(100, Math.max(0, t.bar))}%" class=${t.bar >= 90 ? "hot" : t.bar >= 80 ? "warm" : ""}></i></div>`
       : nothing}

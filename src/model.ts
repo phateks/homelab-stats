@@ -8,6 +8,7 @@ import {
   GatewayCfg,
   HomelabCardConfig,
   InternetCfg,
+  WanInfo,
   PendingAction,
   ProxmoxCfg,
   Report,
@@ -36,6 +37,8 @@ export interface Tile {
   bar?: number;
   /** Entity used for the 24h sparkline. */
   spark?: string;
+  /** Optional second, smaller line under `sub`. */
+  sub2?: string;
   /** Small pill next to the label, e.g. "update" when a device on that site has new firmware. */
   badge?: string;
 }
@@ -86,6 +89,8 @@ export interface Model {
   /** false when the runbook sensor does not exist (runbook not installed). */
   hasActions: boolean;
   firmware: Firmware[];
+  /** WAN details from homelab-wan.service, when installed and fresh. */
+  wan?: WanInfo;
 }
 
 export class ModelBuilder {
@@ -282,12 +287,35 @@ export class ModelBuilder {
     return UNIFI_OK.has(s) ? "conectat" : stateLabel(s);
   }
 
+  /** WAN details from homelab-wan.service (sensor.homelab_check_wan), when it is installed and fresh. */
+  get wan(): WanInfo | undefined {
+    const e = this.st(this.internet.wan);
+    if (!e || NO_VALUE.has(e.state)) return undefined;
+    const a = e.attributes as WanInfo;
+    // older than 5 minutes = the service stopped; don't show stale numbers as live
+    return a.ts && Date.now() - new Date(a.ts).getTime() > 5 * 60000 ? undefined : a;
+  }
+
   tiles(): Tile[] {
     const inet = this.internet;
-    const lat = this.num(inet.latency);
-    const wanSev = this.st(inet.status) ? unifiSev(this.st(inet.status)!.state) : "ok";
+    const wan = this.wan;
+    const lat = this.num(inet.latency) ?? (wan?.latency ?? undefined);
+    const wanSev: Sev = wan
+      ? wan.status === "offline" ? "crit" : wan.status === "degradat" ? "warn" : "ok"
+      : this.st(inet.status) ? unifiSev(this.st(inet.status)!.state) : "ok";
     const inetDown = wanSev === "crit" || (!!inet.latency && lat === undefined);
     const inetSev: Sev = inetDown ? "crit" : lat !== undefined && lat > 100 ? "warn" : wanSev;
+    const down = this.num(inet.down) ?? wan?.down;
+    const up = this.num(inet.up) ?? wan?.up;
+    const today = wan?.usage?.today ? wan.usage.today.rx + wan.usage.today.tx : undefined;
+    const vpn = wan?.vpn?.active ?? 0;
+    const inetSub = wan && down !== undefined && up !== undefined
+      ? `↓ ${fmtRate(down)} ↑ ${fmtRate(up)} Mbps`
+      : `latență WAN · ${this.stateText(inet.status, "WAN")}`;
+    const inetSub2 = wan
+      ? [today !== undefined ? `azi ${fmtGb(today)}` : "", vpn ? `VPN ${vpn} conectat${vpn === 1 ? "" : "i"}` : "",
+         wan.outages_24h ? `${wan.outages_24h} căderi 24h` : ""].filter(Boolean).join(" · ") || undefined
+      : undefined;
     const pmx = this.proxmox;
     const pOn = this.st(pmx.status)?.state !== "off";
     const cpu = this.num(pmx.cpu);
@@ -301,9 +329,11 @@ export class ModelBuilder {
         value: inetDown && lat === undefined ? "Offline" : fmt(lat),
         unit: lat !== undefined ? "ms" : undefined,
         valueClass: inetDown && lat === undefined ? "bad" : "",
-        sub: `latență WAN · ${this.stateText(inet.status, "WAN")}`,
+        sub: inetSub,
+        sub2: inetSub2,
         status: inetSev,
-        spark: inet.latency,
+        // with the WAN monitor the tile graphs the download traffic; the latency is in the window
+        spark: wan && inet.down && this.st(inet.down) ? inet.down : inet.latency,
       },
       {
         key: "proxmox",
@@ -491,6 +521,7 @@ export class ModelBuilder {
       agy,
       hasActions: !!actSt,
       firmware,
+      wan: this.wan,
     };
   }
 }
@@ -551,6 +582,15 @@ const ACTION_RO: Record<string, string> = {
   cleanup: "Curățenie",
   none: "Nicio acțiune",
 };
+/** 38.2 / 412 / 0.3 — one decimal under 100 Mbps. */
+export function fmtRate(v: number): string {
+  return v >= 100 ? v.toFixed(0) : v.toFixed(1);
+}
+/** GB with sensible precision; TB above 1000 GB. */
+export function fmtGb(v: number): string {
+  return v >= 1000 ? `${(v / 1000).toFixed(2)} TB` : v >= 100 ? `${v.toFixed(0)} GB` : v >= 10 ? `${v.toFixed(1)} GB` : `${v.toFixed(2)} GB`;
+}
+
 export function actionLabel(a: string): string {
   return ACTION_RO[a] ?? a;
 }

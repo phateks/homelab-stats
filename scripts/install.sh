@@ -43,11 +43,12 @@ if ((${#need[@]})); then apt-get update -qq && DEBIAN_FRONTEND=noninteractive ap
 
 say "Scripts -> $DIR"
 mkdir -p "$DIR" /var/log/homelab-check /var/lib/homelab-check/pending
-for f in lib.sh check.sh runbook.sh updates.sh agy-analyze.sh cleanup.sh weekly.sh frigate.sh; do
+for f in lib.sh check.sh runbook.sh updates.sh agy-analyze.sh cleanup.sh weekly.sh frigate.sh wan-monitor.sh; do
   [[ -f $DIR/$f ]] && ! cmp -s "$SRC/$f" "$DIR/$f" && cp -p "$DIR/$f" "$DIR/$f.bak-$TS"
   install -m 0755 "$SRC/$f" "$DIR/$f"
 done
 install -m 0644 "$SRC/config.env.example" "$DIR/config.env.example"
+install -m 0644 "$SRC/unifi.env.example" "$DIR/unifi.env.example"
 
 set_cfg(){ sed -i "s|^$1=.*|$1=\"$2\"|" "$DIR/config.env"; }
 if [[ ! -f $DIR/config.env ]]; then
@@ -81,12 +82,15 @@ if [[ -n $MQ_USER ]]; then echo -n "$MQ_USER" > "$DIR/mqtt.user"; chmod 600 "$DI
 if [[ -n $MQ_PASS ]]; then echo -n "$MQ_PASS" > "$DIR/mqtt.pass"; chmod 600 "$DIR/mqtt.pass"; fi
 
 say "systemd units"
-for u in homelab-check.service homelab-check.timer homelab-actions.service; do
+for u in homelab-check.service homelab-check.timer homelab-actions.service homelab-wan.service; do
   [[ -f /etc/systemd/system/$u ]] && ! cmp -s "$SRC/$u" "/etc/systemd/system/$u" && cp -p "/etc/systemd/system/$u" "/etc/systemd/system/$u.bak-$TS"
   install -m 0644 "$SRC/$u" "/etc/systemd/system/$u"
 done
 systemctl daemon-reload
 systemctl enable -q homelab-check.timer homelab-actions.service
+# WAN monitor: only with the UniFi gateway credentials (unifi.env); without them it stays off.
+if [[ -s $DIR/unifi.env ]]; then systemctl enable -q homelab-wan.service; WAN_ON=1
+else WAN_ON=0; echo "   WAN monitor off: copy $DIR/unifi.env.example to $DIR/unifi.env (chmod 600) and fill it in to turn it on"; fi
 
 if [[ ! -s $DIR/mqtt.pass ]]; then
   warn "No MQTT password yet. Create a user in your broker, then:"
@@ -96,6 +100,7 @@ fi
 
 if (( START )); then
   systemctl restart homelab-check.timer homelab-actions.service
+  (( WAN_ON )) && systemctl restart homelab-wan.service
   say "First check"
   "$DIR/check.sh" || true
   say "Update candidates"

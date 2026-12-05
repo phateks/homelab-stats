@@ -65,6 +65,7 @@ export const shared = css`
   .tile.crit .tile-val, .tile-val.bad { color: var(--hc-crit); }
   .tile-val.good { color: var(--hc-ok); }
   .tile-sub { font-size: 11px; color: var(--hc-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile-sub2 { font-size: 10.5px; opacity: .85; margin-top: 1px; }
   .bar { display: block; height: 4px; border-radius: 2px; background: var(--hc-line); overflow: hidden; }
   .tile .bar { margin-top: 6px; }
   .bar i { display: block; height: 100%; border-radius: 2px; background: var(--hc-accent); }

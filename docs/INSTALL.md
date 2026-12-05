@@ -178,6 +178,25 @@ Save with **Ctrl+O**, **Enter**, then exit with **Ctrl+X**. Run the check again 
 
 The container numbers are the ones shown in the Proxmox tree (100, 101…).
 
+### B5. WAN monitor (optional, UniFi gateway)
+
+Live download/upload, data usage per day and month, WAN port errors, the gateway's speedtest, WAN outages and OpenVPN clients in the Internet tile and window.
+
+1. In UniFi: *Settings → Admins & Users → Create New Admin*, tick *Restrict to local access only*, role *View Only*. Note the user name and password.
+2. On Proxmox:
+   ```bash
+   install -m 600 /opt/homelab-check/unifi.env.example /opt/homelab-check/unifi.env
+   nano /opt/homelab-check/unifi.env
+   ```
+   Fill in `UNIFI_HOST` (the gateway IP), `UNIFI_USER` and `UNIFI_PASS`, save (**Ctrl+O**, **Enter**, **Ctrl+X**).
+3. Start it and check the log says *login ok*:
+   ```bash
+   systemctl enable --now homelab-wan.service
+   journalctl -u homelab-wan -n 5
+   ```
+
+Within a minute Home Assistant has `sensor.homelab_check_wan` and the card shows the new data. If the log says the login limit was reached, wait 10–15 minutes: UniFi OS blocks an account after several wrong passwords.
+
 ---
 
 ## Part C — Phone notifications and approvals

@@ -1,0 +1,14 @@
+[Unit]
+Description=Homelab WAN monitor (trafic, port WAN, speedtest, VPN de pe gateway-ul UniFi -> MQTT)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/homelab-check/unifi.env
+
+[Service]
+ExecStart=/opt/homelab-check/wan-monitor.sh
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
