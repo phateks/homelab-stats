@@ -5,6 +5,10 @@
 # Publica pe MQTT (HA le vede prin discovery):
 #   homelab/wan/live   la WAN_LIVE_S (10 s): {"down":Mbps,"up":Mbps}       -> sensor.homelab_check_wan_download / _upload
 #   homelab/wan/state  la WAN_STATE_S (60 s): stare + detalii (atribute)   -> sensor.homelab_check_wan
+# Mai multe gateway-uri: o instanta pe fiecare, cu WAN_ID (ex. dobro) si UNIFI_ENV=/opt/homelab-check/unifi-dobro.env
+# (homelab-wan@dobro.service) -> topicuri homelab/wan_dobro/... si senzori sensor.homelab_check_wan_dobro*.
+# SITE_PING="Dobro=192.168.1.100 Alt=10.0.0.1" (in unifi.env): ping la fiecare WAN_STATE_S spre alte site-uri
+# (ex. prin Site Magic); starea si latenta apar in atributul sites, iar caderile lor in istoricul de caderi.
 # Consumul pe zi/luna e calculat din contorii portului WAN (tine cont de restartul gateway-ului).
 # Caderile WAN se detecteaza din starea WAN la fiecare citire si se scriu in /var/log/homelab-check/wan-events.jsonl.
 set -u
@@ -16,9 +20,10 @@ ENV=${UNIFI_ENV:-$DIR/unifi.env}
 . "$ENV"
 : "${UNIFI_HOST:?}" "${UNIFI_USER:?}" "${UNIFI_PASS:?}"
 SITE=${UNIFI_SITE:-default}
+WID=${WAN_ID:-}; SFX=${WID:+_$WID}; NAME=${WAN_NAME:-${WID^}}
 LIVE_S=${WAN_LIVE_S:-10}; STATE_S=${WAN_STATE_S:-60}
-STATE=/var/lib/homelab-check/wan.json
-EVENTS=/var/log/homelab-check/wan-events.jsonl
+STATE=/var/lib/homelab-check/wan$SFX.json
+EVENTS=/var/log/homelab-check/wan$SFX-events.jsonl
 B="https://$UNIFI_HOST"
 RUN=$(mktemp -d); trap 'rm -rf "$RUN"; kill 0 2>/dev/null' EXIT
 JAR=$RUN/jar; HDR=$RUN/hdr; CSRF=""
@@ -48,18 +53,18 @@ api(){ # path -> JSON pe stdout; relogin la 401
 
 discovery(){
   local dev='{"identifiers":["homelab_check"],"name":"Homelab check","manufacturer":"phateks"}'
-  jq -nc --argjson d "$dev" '{name:"WAN",unique_id:"homelab_wan",state_topic:"homelab/wan/state",value_template:"{{ value_json.status }}",
-    json_attributes_topic:"homelab/wan/state",icon:"mdi:wan",device:$d}' | mqtt_run mosquitto_pub -r -t homeassistant/sensor/homelab_wan/config -s
+  jq -nc --argjson d "$dev" --arg s "$SFX" --arg nm "$NAME" '{name:("WAN"+(if $nm != "" then " "+$nm else "" end)),unique_id:("homelab_wan"+$s),state_topic:("homelab/wan"+$s+"/state"),value_template:"{{ value_json.status }}",
+    json_attributes_topic:("homelab/wan"+$s+"/state"),icon:"mdi:wan",device:$d}' | mqtt_run mosquitto_pub -r -t "homeassistant/sensor/homelab_wan$SFX/config" -s
   for x in download:down:mdi:download upload:up:mdi:upload; do IFS=: read -r n k i1 i2 <<<"$x"
-    jq -nc --argjson d "$dev" --arg n "$n" --arg k "$k" --arg i "$i1:$i2" '{name:("WAN "+$n),unique_id:("homelab_wan_"+$n),state_topic:"homelab/wan/live",
+    jq -nc --argjson d "$dev" --arg n "$n" --arg k "$k" --arg i "$i1:$i2" --arg s "$SFX" --arg nm "$NAME" '{name:("WAN "+(if $nm != "" then $nm+" " else "" end)+$n),unique_id:("homelab_wan"+$s+"_"+$n),state_topic:("homelab/wan"+$s+"/live"),
       value_template:("{{ value_json."+$k+" }}"),unit_of_measurement:"Mbit/s",device_class:"data_rate",state_class:"measurement",
-      suggested_display_precision:1,icon:$i,expire_after:120,device:$d}' | mqtt_run mosquitto_pub -r -t "homeassistant/sensor/homelab_wan_$n/config" -s
+      suggested_display_precision:1,icon:$i,expire_after:120,device:$d}' | mqtt_run mosquitto_pub -r -t "homeassistant/sensor/homelab_wan${SFX}_$n/config" -s
   done
   for x in today:"WAN azi" month:"WAN luna"; do n=${x%%:*}; t=${x#*:}
-    jq -nc --argjson d "$dev" --arg n "$n" --arg t "$t" '{name:$t,unique_id:("homelab_wan_"+$n),state_topic:"homelab/wan/state",
+    jq -nc --argjson d "$dev" --arg n "$n" --arg t "$t" --arg s "$SFX" --arg nm "$NAME" '{name:(if $nm != "" then ($t | sub("^WAN ";"WAN "+$nm+" ")) else $t end),unique_id:("homelab_wan"+$s+"_"+$n),state_topic:("homelab/wan"+$s+"/state"),
       value_template:("{{ (value_json.usage."+$n+".rx + value_json.usage."+$n+".tx) | float(0) }}"),unit_of_measurement:"GB",device_class:"data_size",
       state_class:"total_increasing",suggested_display_precision:2,icon:"mdi:database-arrow-down",device:$d}' \
-      | mqtt_run mosquitto_pub -r -t "homeassistant/sensor/homelab_wan_$n/config" -s
+      | mqtt_run mosquitto_pub -r -t "homeassistant/sensor/homelab_wan${SFX}_$n/config" -s
   done
 }
 
@@ -109,9 +114,33 @@ outage(){ # status curent (ok/down) -> eveniment la schimbare
   fi
 }
 
+# alte site-uri (SITE_PING="Nume=host ..."): ping la fiecare citire de stare, cu cadere/revenire in istoric
+sites(){
+  local spec n hst out loss avg up now prev since items=()
+  now=$(date +%s)
+  for spec in ${SITE_PING:-}; do
+    n=${spec%%=*}; hst=${spec#*=}; [[ -n $n && -n $hst ]] || continue
+    out=$(ping -c3 -W2 -q "$hst" 2>/dev/null)
+    loss=$(grep -oE '[0-9.]+% packet loss' <<<"$out" | cut -d% -f1); avg=$(awk -F/ '/^rtt/{printf "%.0f", $5}' <<<"$out")
+    up=false; [[ -n $avg ]] && up=true
+    prev=$(jq -r --arg n "$n" '.site_up[$n] // "true"' "$STATE"); since=$(jq -r --arg n "$n" '.site_since[$n] // 0' "$STATE")
+    if [[ $up != "$prev" ]]; then
+      if [[ $up == true && $since != 0 ]]; then
+        jq -nc --arg ts "$(date -Is -d "@$since")" --argjson t "$since" --argjson s "$(( now - since ))" --arg n "$n" '{ts:$ts,t:$t,event:"site_offline",site:$n,duration_s:$s}' >> "$EVENTS"
+        log "$n revenit dupa $(( now - since )) s"
+      else log "$n nu raspunde"; fi
+      jq -c --arg n "$n" --argjson u "$up" --argjson t "$now" '.site_up[$n]=$u | .site_since[$n]=$t' "$STATE" > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+      since=$now
+    fi
+    items+=("$(jq -nc --arg n "$n" --arg h "$hst" --argjson u "$up" --arg l "${avg:-}" --arg p "${loss:-100}" --argjson s "$since" \
+      '{name:$n,host:$h,up:$u,latency:($l|tonumber? // null),loss:($p|tonumber? // 100),since:(if $s > 0 then $s else null end)}')")
+  done
+  printf '%s\n' "${items[@]}" | jq -sc 'map(select(. != null))'
+}
+
 state_json(){ # health device netconf vpnusers -> JSON pentru homelab/wan/state
   local cut; cut=$(date -d '-7 days' +%s)
-  jq -nc --slurpfile h "$RUN/health" --slurpfile dv "$RUN/device" --slurpfile nc "$RUN/netconf" --slurpfile vu "$RUN/vpnusers" \
+  jq -nc --slurpfile h "$RUN/health" --slurpfile dv "$RUN/device" --slurpfile nc "$RUN/netconf" --slurpfile vu "$RUN/vpnusers" --slurpfile si "$RUN/sites" \
     --slurpfile s "$STATE" --slurpfile ev <(tail -n 200 "$EVENTS" 2>/dev/null | jq -s . 2>/dev/null || echo '[]') --argjson cut "$cut" '
     def mbps: ((. // 0) * 8 / 1e6 * 10 | round) / 10;
     def sub($n): ($h[0].data // [] | map(select(.subsystem == $n)) | .[0] // {});
@@ -131,9 +160,10 @@ state_json(){ # health device netconf vpnusers -> JSON pentru homelab/wan/state
         usage: ($S.usage // {}), days: (($S.days // [])[-31:]),
         port: {idx: $p.port_idx, name: $p.name, speed: $p.speed, full_duplex: $p.full_duplex, media: $p.media, up: $p.up,
                rx_errors: $p.rx_errors, tx_errors: $p.tx_errors, rx_dropped: $p.rx_dropped, tx_dropped: $p.tx_dropped},
-        speedtest: (if $x.speedtest_lastrun then {down: $x.xput_down, up: $x.xput_up, ping: $x.speedtest_ping,
+        speedtest: (if ($x.speedtest_lastrun // 0) > 0 then {down: $x.xput_down, up: $x.xput_up, ping: $x.speedtest_ping,
                at: ($x.speedtest_lastrun | todate), status: $x.speedtest_status} else null end),
-        outages: $events[:10], outages_24h: ([$events[] | select((.t // 0) >= (now - 86400))] | length),
+        outages: $events[:10], outages_24h: ([$events[] | select((.site | not) and (.t // 0) >= (now - 86400))] | length),
+        sites: ($si[0] // []),
         vpn: {
           openvpn: [($nc[0].data // [])[] | select(.vpn_type == "openvpn-server") | {name, enabled}],
           active: ($v.remote_user_num_active // 0), rx_bytes: $v.remote_user_rx_bytes, tx_bytes: $v.remote_user_tx_bytes,
@@ -148,7 +178,7 @@ state_json(){ # health device netconf vpnusers -> JSON pentru homelab/wan/state
 # ---------- bucla ----------
 until login; do sleep 300; done
 discovery
-exec 5> >(mqtt_run mosquitto_pub -l -t homelab/wan/live)
+exec 5> >(mqtt_run mosquitto_pub -l -t "homelab/wan$SFX/live")
 next_state=0
 while :; do
   t0=$(date +%s)
@@ -163,10 +193,11 @@ while :; do
       api stat/device > "$RUN/device" || echo '{}' > "$RUN/device"
       api rest/networkconf > "$RUN/netconf" || echo '{}' > "$RUN/netconf"
       api stat/remoteuservpn > "$RUN/vpnusers" || echo '{}' > "$RUN/vpnusers"
+      sites > "$RUN/sites" 2>/dev/null || echo '[]' > "$RUN/sites"
       read -r rx tx < <(jq -r '[.data[] | select(.type=="udm" or .type=="ugw" or .type=="uxg")][0].wan1 | "\(.rx_bytes // 0) \(.tx_bytes // 0)"' "$RUN/device")
       [[ ${rx:-0} != 0 ]] && usage "$rx" "$tx"
       state_json > "$RUN/state.json" && cp "$RUN/state.json" "${STATE%.json}-last.json"
-      mqtt_run mosquitto_pub -r -t homelab/wan/state -s < "$RUN/state.json"
+      mqtt_run mosquitto_pub -r -t "homelab/wan$SFX/state" -s < "$RUN/state.json"
       next_state=$(( t0 + STATE_S ))
     fi
   else

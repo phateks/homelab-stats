@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.0] - 2026-12-05
+### Added
+- WAN monitor per site (`homelab-wan@<site>.service`, `unifi-<site>.env`): remote site tile and window with traffic, usage, WAN port, outages and WAN link details.
+- `SITE_PING`: ping other sites (Site Magic) — *Alte site-uri* in the Internet window, outages, morning check line.
+- Morning check for every WAN monitor instance.
+### Fixed
+- Misleading site-to-site VPN counters replaced by the ping check; no speedtest block when none ran.
+
 ## [1.8.0] - 2026-12-05
 ### Added
 - WAN monitor (`wan-monitor.sh`, `homelab-wan.service`): traffic, data usage, WAN port, speedtest, outages and OpenVPN from the UniFi gateway API, over MQTT.

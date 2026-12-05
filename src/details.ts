@@ -1,7 +1,7 @@
 import { html, nothing, svg, TemplateResult } from "lit";
 import { HomeAssistant } from "custom-card-helpers";
 import { chipLabel, DeviceCfg, GatewayCfg, HomelabCardConfig, Sev, WanInfo } from "./types";
-import { fmtGb, fmtRate, Model, requestAction, stateLabel } from "./model";
+import { fmtGb, fmtRate, Model, requestAction, stateLabel, wanInfo } from "./model";
 import { blockHead } from "./render";
 
 /** The four tile windows. Each one shows only its own data. */
@@ -162,12 +162,12 @@ function latencyIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
   if (main && !out.includes(main)) out.unshift(main);
   return out.filter((x): x is string => !!x);
 }
-function trafficIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
-  const i = cfg.internet ?? {};
-  return [i.down, i.up].filter((x): x is string => !!x && !!h.states[x]);
+function trafficIds(h: HomeAssistant, src?: { down?: string; up?: string }): string[] {
+  return [src?.down, src?.up].filter((x): x is string => !!x && !!h.states[x]);
 }
 export function internetHistoryIds(h: HomeAssistant, cfg: HomelabCardConfig): string[] {
-  return [...latencyIds(h, cfg), ...trafficIds(h, cfg)];
+  // the dialog loads one history set for all windows: latency + traffic of every site with a WAN monitor
+  return [...latencyIds(h, cfg), ...trafficIds(h, cfg.internet), ...trafficIds(h, cfg.remote), ...trafficIds(h, cfg.gateway)];
 }
 
 const LINE_COLORS = ["#4fd1a5", "#6aa8ff", "#e0b25a", "#c58af9"];
@@ -210,12 +210,11 @@ function since(ts: string): string {
 const TRAFFIC_COLORS = ["#6aa8ff", "#4fd1a5"];
 
 /** Traffic, data usage, WAN port, speedtest, outages and OpenVPN from homelab-wan.service. */
-function wanBlocks(c: DetailCtx, w: WanInfo): TemplateResult {
+function wanBlocks(c: DetailCtx, w: WanInfo, src: { down?: string; up?: string } = {}, withLink = false): TemplateResult {
   const h = c.hass;
-  const tIds = trafficIds(h, c.config);
+  const tIds = trafficIds(h, src);
   const p = w.port ?? {};
   const errs = [p.rx_errors, p.tx_errors, p.rx_dropped, p.tx_dropped].map((x) => x ?? 0);
-  const errSum = errs.reduce((a, b) => a + b, 0);
   const days = [...(w.days ?? [])].reverse().slice(0, 7);
   const vpn = w.vpn ?? {};
   const ovpn = vpn.openvpn ?? [];
@@ -223,8 +222,8 @@ function wanBlocks(c: DetailCtx, w: WanInfo): TemplateResult {
   return html`
     ${blockHead("mdi:swap-vertical", "Trafic", "live", w.peak24 ? `vârf 24h ↓ ${fmtRate(w.peak24.down ?? 0)} · ↑ ${fmtRate(w.peak24.up ?? 0)} Mbps` : "")}
     <div class="dgrid">
-      ${metric("Download", w.down !== undefined ? `${fmtRate(num(h, c.config.internet?.down) ?? w.down)} Mbps` : "—")}
-      ${metric("Upload", w.up !== undefined ? `${fmtRate(num(h, c.config.internet?.up) ?? w.up)} Mbps` : "—")}
+      ${metric("Download", w.down !== undefined ? `${fmtRate(num(h, src.down) ?? w.down)} Mbps` : "—")}
+      ${metric("Upload", w.up !== undefined ? `${fmtRate(num(h, src.up) ?? w.up)} Mbps` : "—")}
       ${w.availability !== undefined && w.availability !== null ? metric("Disponibil 24h", `${fmt(w.availability, w.availability % 1 ? 1 : 0)}%`, `${w.outages_24h ?? 0} căderi`, w.availability >= 99.9 ? "ok" : w.availability >= 99 ? "warn" : "crit") : nothing}
       ${sp ? metric("Speedtest", `${fmtRate(sp.down ?? 0)} / ${fmtRate(sp.up ?? 0)}`, `Mbps · ${sp.ping ?? "?"} ms${sp.at ? ` · ${since(sp.at).slice(6)}` : ""}`) : nothing}
     </div>
@@ -239,20 +238,33 @@ function wanBlocks(c: DetailCtx, w: WanInfo): TemplateResult {
     ${p.speed !== undefined
       ? html`${blockHead("mdi:ethernet", "Port WAN", "", `${p.idx ? `port ${p.idx}` : p.name ?? ""}`)}
           ${row("Legătură", pill(p.up === false ? "crit" : "ok", `${p.speed >= 1000 ? `${p.speed / 1000} Gbps` : `${p.speed} Mbps`}${p.full_duplex ? ", full duplex" : ", half duplex"}${p.media ? ` · ${p.media}` : ""}`))}
-          ${row("Erori / pierderi", pill(errSum ? "warn" : "ok", `rx ${errs[0]} · tx ${errs[1]} / rx ${errs[2]} · tx ${errs[3]}`))}`
+          ${row("Erori / pierderi", pill(errs[0] + errs[1] ? "warn" : "ok", `rx ${errs[0]} · tx ${errs[1]} / rx ${errs[2]} · tx ${errs[3]}`))}
+          <div class="muted">Totaluri de la pornirea gateway-ului. Câteva pachete pierdute sunt normale; verificarea de dimineață semnalează doar creșterile.</div>`
       : nothing}
     ${blockHead("mdi:alert-outline", "Căderi WAN", "", "ultimele 7 zile")}
     ${(w.outages ?? []).length
-      ? (w.outages ?? []).map((o) => row(since(o.ts), pill(o.duration_s >= 300 ? "crit" : "warn", `offline ${dur(o.duration_s)}`)))
+      ? (w.outages ?? []).map((o) => row(`${since(o.ts)}${o.site ? ` · ${o.site}` : " · WAN"}`, pill(o.duration_s >= 300 ? "crit" : "warn", `offline ${dur(o.duration_s)}`)))
       : html`<div class="muted">Nicio cădere înregistrată.</div>`}
-    ${ovpn.length || vpn.site_to_site
+    ${(w.sites ?? []).length
+      ? html`${blockHead("mdi:transit-connection-variant", "Alte site-uri", "live", "ping prin tunel")}
+          ${(w.sites ?? []).map((x) => row(x.name, x.up
+            ? pill(x.loss ? "warn" : "ok", `online · ${x.latency ?? "?"} ms${x.loss ? ` · ${x.loss}% pierderi` : ""}`)
+            : pill("crit", `offline${x.since ? ` de ${dur(Date.now() / 1000 - x.since)}` : ""}`)))}`
+      : nothing}
+    ${ovpn.length
       ? html`${blockHead("mdi:vpn", "VPN", "live", ovpn.length ? `${vpn.active ?? 0} conectați` : "")}
           ${ovpn.map((o) => row(o.name, pill(o.enabled ? "ok" : "warn", o.enabled ? "activ" : "oprit")))}
           ${(vpn.clients ?? []).map((cl) => row(cl.name, html`<span class="muted">${[cl.ip, cl.uptime ? `de ${dur(cl.uptime)}` : "", cl.rx || cl.tx ? `↓ ${bytes(cl.tx)} ↑ ${bytes(cl.rx)}` : ""].filter(Boolean).join(" · ")}</span>`))}
           ${ovpn.length && !(vpn.clients ?? []).length ? html`<div class="muted">Niciun client conectat acum.</div>` : nothing}
-          ${vpn.site_to_site && (vpn.site_to_site.active || vpn.site_to_site.inactive)
-            ? row("Site-to-site (Site Magic)", html`<span class="muted">${vpn.site_to_site.active ?? 0} activ, ${vpn.site_to_site.inactive ?? 0} inactiv (raportat de gateway)</span>`)
-            : nothing}`
+`
+      : nothing}
+    ${withLink
+      ? html`${blockHead("mdi:lan-connect", "Legătura WAN", "", "")}
+          ${row("Stare WAN", pill(w.status === "offline" ? "crit" : w.status === "degradat" ? "warn" : "ok", w.status === "online" ? "conectat" : w.status ?? "?"))}
+          ${w.isp ? row("Furnizor", `${w.isp}${w.type ? ` · ${w.type}` : ""}`) : nothing}
+          ${w.ip ? row("IP public", w.ip) : nothing}
+          ${w.uptime_s ? row("Conectat neîntrerupt", dur(w.uptime_s)) : nothing}
+          ${w.latency !== undefined && w.latency !== null ? row("Latență medie 24h", `${w.latency} ms`) : nothing}`
       : nothing}
   `;
 }
@@ -284,7 +296,7 @@ function internetView(c: DetailCtx): TemplateResult {
       ${ids.map((id, i) => html`<span><i style="background:${LINE_COLORS[i % LINE_COLORS.length]}"></i>${name(id)}</span>`)}
       <span class="muted">ultimele 24h</span>
     </div>
-    ${wan ? wanBlocks(c, wan) : nothing}
+    ${wan ? wanBlocks(c, wan, c.config.internet) : nothing}
     ${blockHead("mdi:lan-connect", "Legătura", "", "")}
     ${row("Stare WAN", wan
       ? pill(wan.status === "offline" ? "crit" : wan.status === "degradat" ? "warn" : "ok", wan.status === "online" ? "conectat" : wan.status ?? "?")
@@ -671,6 +683,7 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
   const others = siteDevicesOf(h, g.clients);
   const t = temp(h, g.temp);
   const sel = devTab[c.view ?? ""] ?? "";
+  const gw = wanInfo(st(h, g.wan));
   const gwDev = reg(h)[g.clients ?? ""]?.device_id;
   const gwName = (gwDev ? devs(h)[gwDev]?.name_by_user ?? devs(h)[gwDev]?.name : undefined) ?? c.title ?? "Gateway";
   const tabs = [{ id: "", name: gwName, state }, ...others.map((d) => ({ id: d.id, name: d.name, state: d.state }))];
@@ -714,6 +727,7 @@ function gatewayView(c: DetailCtx, g: GatewayCfg, withLatency: boolean): Templat
           ${ssids.map((s) => row(s.name, !s.on ? html`<span class="muted">oprită</span>` : s.clients === undefined ? html`<span class="muted">indisponibil</span>` : `${fmt(s.clients)} ${s.clients === 1 ? "client" : "clienți"}`))}</div>`
       : nothing}
     </div>
+    ${gw ? wanBlocks(c, gw, g, true) : nothing}
   `;
 }
 

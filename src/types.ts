@@ -124,7 +124,9 @@ export interface WanInfo {
   port?: { idx?: number; name?: string; speed?: number; full_duplex?: boolean; media?: string; up?: boolean;
     rx_errors?: number; tx_errors?: number; rx_dropped?: number; tx_dropped?: number };
   speedtest?: { down?: number; up?: number; ping?: number; at?: string; status?: string } | null;
-  outages?: { ts: string; t?: number; duration_s: number }[];
+  outages?: { ts: string; t?: number; duration_s: number; site?: string }[];
+  /** Other sites pinged by the monitor (SITE_PING), e.g. through Site Magic. */
+  sites?: { name: string; host: string; up: boolean; latency?: number | null; loss?: number; since?: number | null }[];
   outages_24h?: number;
   vpn?: {
     openvpn?: { name: string; enabled: boolean }[];
@@ -134,7 +136,8 @@ export interface WanInfo {
   };
 }
 export interface ProxmoxCfg { cpu?: string; memory?: string; status?: string; show?: boolean }
-export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string; show?: boolean }
+/** `wan`, `down`, `up`: WAN monitor sensors of this site (homelab-wan@<id>.service), like InternetCfg. */
+export interface GatewayCfg { name?: string; temp?: string; cpu?: string; clients?: string; status?: string; wan?: string; down?: string; up?: string; show?: boolean }
 
 /**
  * Manual corrections for one device (gateway, switch, access point), keyed by its `<x>_clients` sensor.
@@ -213,6 +216,9 @@ export const DEFAULTS = {
     cpu: "sensor.gateway_lite_cpu_utilization",
     clients: "sensor.gateway_lite_clients",
     status: "sensor.gateway_lite_state",
+    wan: "sensor.homelab_check_wan_dobro",
+    down: "sensor.homelab_check_wan_dobro_download",
+    up: "sensor.homelab_check_wan_dobro_upload",
   },
 };
 

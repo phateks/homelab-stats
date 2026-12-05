@@ -183,6 +183,10 @@ journalctl -u homelab-wan -f             # "login ok"
 
 After repeated wrong passwords UniFi OS blocks the account for a while; the monitor waits 5 minutes between failed logins so it never makes that worse. The card finds the sensors on its own; set `internet: { wan, down, up }` only if you renamed them.
 
+**Other sites.** `SITE_PING="Dobro=192.168.1.100"` in `unifi.env` pings another site every minute (e.g. through Site Magic): the Internet window shows it under *Alte site-uri* (online, latency, loss), its outages go to the outage list and the morning check gets a *Legătura Dobro* line. The UniFi API has no live state for Site Magic tunnels (its site-to-site counters only cover classic site-to-site VPNs), so a ping is the reliable test.
+
+**A second gateway** (another site with its own UniFi controller, e.g. a UniFi OS Server on port 11443): copy `unifi.env.example` to `unifi-<site>.env`, fill it in and run `systemctl enable --now homelab-wan@<site>.service`. It publishes `sensor.homelab_check_wan_<site>`, `_download`, `_upload`, `_azi`, `_luna`; the remote site tile and window show them like the Internet ones (set `remote: { wan, down, up }` if your site isn't called `dobro`). The morning check covers every instance.
+
 ## Updates (Proxmox host and containers)
 
 `scripts/updates.sh check` runs inside the 08:00 check and adds an `updates` list to the report: for each component the installed and latest version (from GitHub releases or apt) and the number of pending OS packages (and how many are security updates). They show in the card (*Updates* block) and in the popup (*Actions* tab), each with an **Update** button.
@@ -234,6 +238,7 @@ entity: sensor.homelab_check_homelab_status
 # Tiles: leave them out and the card finds the entities itself (see "Using it with your own setup").
 # internet: { latency: sensor.ucg_phat_cloudflare_wan_latency, status: sensor.ucg_phat_state }
 # internet: { wan: sensor.homelab_check_wan, down: sensor.homelab_check_wan_download, up: sensor.homelab_check_wan_upload }   # WAN monitor (found automatically)
+# remote: { wan: sensor.homelab_check_wan_dobro, down: sensor.homelab_check_wan_dobro_download, up: sensor.homelab_check_wan_dobro_upload }
 # proxmox:  { cpu: sensor.proxmox_cpu_usage, memory: sensor.proxmox_memory_usage_percentage, status: binary_sensor.proxmox_status }
 # gateway:  { name: UCG Ultra, temp: ..., cpu: ..., clients: ..., status: ... }
 # remote:   { name: Dobro, temp: ..., cpu: ..., clients: ..., status: ... }

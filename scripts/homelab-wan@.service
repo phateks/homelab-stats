@@ -1,0 +1,16 @@
+[Unit]
+Description=Homelab WAN monitor %i (gateway UniFi al site-ului %i -> MQTT)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/opt/homelab-check/unifi-%i.env
+
+[Service]
+Environment=WAN_ID=%i
+Environment=UNIFI_ENV=/opt/homelab-check/unifi-%i.env
+ExecStart=/opt/homelab-check/wan-monitor.sh
+Restart=always
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

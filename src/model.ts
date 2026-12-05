@@ -289,11 +289,7 @@ export class ModelBuilder {
 
   /** WAN details from homelab-wan.service (sensor.homelab_check_wan), when it is installed and fresh. */
   get wan(): WanInfo | undefined {
-    const e = this.st(this.internet.wan);
-    if (!e || NO_VALUE.has(e.state)) return undefined;
-    const a = e.attributes as WanInfo;
-    // older than 5 minutes = the service stopped; don't show stale numbers as live
-    return a.ts && Date.now() - new Date(a.ts).getTime() > 5 * 60000 ? undefined : a;
+    return wanInfo(this.st(this.internet.wan));
   }
 
   tiles(): Tile[] {
@@ -364,15 +360,23 @@ export class ModelBuilder {
     if (key === "remote") {
       if (temp !== undefined) parts.unshift(`${temp.toFixed(0)}°C`);
       const s = stEnt?.state;
+      const w = wanInfo(this.st(g.wan));
+      const down = this.num(g.down) ?? w?.down;
+      const up = this.num(g.up) ?? w?.up;
+      const today = w?.usage?.today ? w.usage.today.rx + w.usage.today.tx : undefined;
+      const wanLine = w && down !== undefined && up !== undefined ? `↓ ${fmtRate(down)} ↑ ${fmtRate(up)} Mbps` : "";
       return {
         key,
         label: g.name ?? "Remote",
         icon,
         value: sev === "ok" ? "Online" : sev === "warn" && s ? stateLabel(s) : "Offline",
         valueClass: sev === "ok" ? "good" : sev === "warn" ? "" : "bad",
-        sub: sev === "crit" ? [this.since(g.status), "nu răspunde"].filter(Boolean).join(" · ") : parts.join(" · ") || "online",
+        sub: sev === "crit" ? [this.since(g.status), "nu răspunde"].filter(Boolean).join(" · ") : wanLine || parts.join(" · ") || "online",
+        sub2: sev !== "crit" && wanLine
+          ? [today !== undefined ? `azi ${fmtGb(today)}` : "", clients !== undefined ? `${clients.toFixed(0)} clienți` : ""].filter(Boolean).join(" · ") || undefined
+          : undefined,
         status: sev,
-        spark: g.clients,
+        spark: w && g.down && this.st(g.down) ? g.down : g.clients,
       };
     }
     return {
@@ -582,6 +586,13 @@ const ACTION_RO: Record<string, string> = {
   cleanup: "Curățenie",
   none: "Nicio acțiune",
 };
+/** Attributes of a WAN monitor sensor, or undefined when missing or older than 5 minutes (service stopped). */
+export function wanInfo(e?: { state: string; attributes: Record<string, unknown> }): WanInfo | undefined {
+  if (!e || NO_VALUE.has(e.state)) return undefined;
+  const a = e.attributes as WanInfo;
+  return a.ts && Date.now() - new Date(a.ts).getTime() > 5 * 60000 ? undefined : a;
+}
+
 /** 38.2 / 412 / 0.3 — one decimal under 100 Mbps. */
 export function fmtRate(v: number): string {
   return v >= 100 ? v.toFixed(0) : v.toFixed(1);

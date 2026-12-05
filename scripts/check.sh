@@ -78,21 +78,28 @@ pg=$(ping -c3 -W2 -q "$PING_HOST" 2>/dev/null | awk -F/ '/rtt/{print int($5)}')
 if [[ -z $pg ]]; then add internet "Internet" crit "offline"
 else st=ok; (( pg > 100 )) && st=warn; add internet "Internet" "$st" "${pg} ms"; fi
 
-# --- WAN (homelab-wan.service: API-ul gateway-ului UniFi) — doar daca e configurat (unifi.env)
-if [[ -r $DIR/unifi.env ]]; then
-  W=/var/lib/homelab-check/wan-last.json
-  if ! systemctl is-active --quiet homelab-wan.service; then add wan_monitor "Monitor WAN" warn "oprit" "homelab-wan.service nu ruleaza (verifica unifi.env si journalctl -u homelab-wan)"
-  elif [[ ! -s $W ]] || (( $(date +%s) - $(stat -c %Y "$W") > 600 )); then add wan_monitor "Monitor WAN" warn "fara date" "nu a mai citit gateway-ul de peste 10 minute"
-  else
-    n=$(jq -r '.outages_24h // 0' "$W"); secs=$(jq -r '[.outages[]? | select((.t // 0) >= (now - 86400)) | .duration_s] | add // 0' "$W")
-    st=ok; (( n > 0 )) && st=warn; (( n >= 5 || secs >= 1800 )) && st=crit
-    add wan_outages "Caderi WAN (24h)" "$st" "$n" "$( (( n > 0 )) && echo "offline in total $((secs/60)) min $((secs%60)) s; ultima: $(jq -r '.outages[0].ts' "$W")")"
-    E=/var/lib/homelab-check/wan-port-errors; cur=$(jq -r '[.port.rx_errors,.port.tx_errors,.port.rx_dropped,.port.tx_dropped] | map(. // 0) | add' "$W")
-    prev=$(cat "$E" 2>/dev/null || echo "$cur"); echo "$cur" > "$E"
-    d=$(( cur > prev ? cur - prev : 0 )); st=ok; (( d > 0 )) && st=warn; (( d > 1000 )) && st=crit
-    add wan_port "Port WAN" "$st" "$(jq -r '"\(.port.speed // "?") Mbps\(if .port.full_duplex then " FD" else "" end)"' "$W")" "$( (( d > 0 )) && echo "$d erori/pierderi noi de la verificarea anterioara")"
-  fi
-fi
+# --- WAN (homelab-wan.service / homelab-wan@<site>.service: API-ul gateway-urilor UniFi) — doar daca e configurat (unifi*.env)
+for envf in "$DIR"/unifi.env "$DIR"/unifi-*.env; do
+  [[ -r $envf ]] || continue
+  site=$(basename "$envf" .env); site=${site#unifi}; site=${site#-}          # "" pentru gateway-ul principal, "dobro" etc.
+  sx=${site:+_$site}; lbl=${site:+ ${site^}}
+  unit=homelab-wan.service; [[ -n $site ]] && unit="homelab-wan@$site.service"
+  W=/var/lib/homelab-check/wan$sx-last.json
+  if ! systemctl is-active --quiet "$unit"; then add "wan${sx}_monitor" "Monitor WAN$lbl" warn "oprit" "$unit nu ruleaza (verifica $(basename "$envf") si journalctl -u $unit)"; continue; fi
+  if [[ ! -s $W ]] || (( $(date +%s) - $(stat -c %Y "$W") > 600 )); then add "wan${sx}_monitor" "Monitor WAN$lbl" warn "fara date" "nu a mai citit gateway-ul de peste 10 minute"; continue; fi
+  n=$(jq -r '.outages_24h // 0' "$W"); secs=$(jq -r '[.outages[]? | select((.site | not) and (.t // 0) >= (now - 86400)) | .duration_s] | add // 0' "$W")
+  st=ok; (( n > 0 )) && st=warn; (( n >= 5 || secs >= 1800 )) && st=crit
+  add "wan${sx}_outages" "Caderi WAN$lbl (24h)" "$st" "$n" "$( (( n > 0 )) && echo "offline in total $((secs/60)) min $((secs%60)) s; ultima: $(jq -r '[.outages[] | select(.site | not)][0].ts' "$W")")"
+  E=/var/lib/homelab-check/wan$sx-port-errors; cur=$(jq -r '[.port.rx_errors,.port.tx_errors,.port.rx_dropped,.port.tx_dropped] | map(. // 0) | add' "$W")
+  prev=$(cat "$E" 2>/dev/null || echo "$cur"); echo "$cur" > "$E"
+  d=$(( cur > prev ? cur - prev : 0 )); st=ok; (( d > 0 )) && st=warn; (( d > 1000 )) && st=crit
+  add "wan${sx}_port" "Port WAN$lbl" "$st" "$(jq -r '"\(.port.speed // "?") Mbps\(if .port.full_duplex then " FD" else "" end)"' "$W")" "$( (( d > 0 )) && echo "$d erori/pierderi noi de la verificarea anterioara")"
+  for row in $(jq -r '.sites[]? | "\(.name)|\(.up)|\(.latency // "")|\(.loss // 0)"' "$W"); do
+    IFS='|' read -r sn su sl sp <<<"$row"
+    if [[ $su == true ]]; then st=ok; (( ${sp%.*} > 0 )) && st=warn; add "wan_site_${sn,,}" "Legatura $sn" "$st" "${sl} ms" "$( (( ${sp%.*} > 0 )) && echo "${sp}% pierderi la ping")"
+    else add "wan_site_${sn,,}" "Legatura $sn" crit "offline" "nu raspunde la ping ($(jq -r --arg n "$sn" '.sites[] | select(.name==$n) | .host' "$W"))"; fi
+  done
+done
 
 # --- Home Assistant
 if [[ -n $HA_URL ]]; then

@@ -200,8 +200,10 @@ export class HomelabStatsDialog extends LitElement {
   }
 
   protected updated(): void {
-    if (this.view === "internet" && this.histFor !== "internet") {
-      this.histFor = "internet";
+    // latency + WAN traffic history, for the Internet window and the gateway windows with a WAN monitor
+    const v = this.view;
+    if ((v === "internet" || v === "remote" || v === "gateway") && this.histFor !== v) {
+      this.histFor = v;
       void this.loadHistory(internetHistoryIds(this.hass, this.config));
     }
   }

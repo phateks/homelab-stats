@@ -197,6 +197,8 @@ Live download/upload, data usage per day and month, WAN port errors, the gateway
 
 Within a minute Home Assistant has `sensor.homelab_check_wan` and the card shows the new data. If the log says the login limit was reached, wait 10–15 minutes: UniFi OS blocks an account after several wrong passwords.
 
+**Another site** with its own UniFi controller: create `/opt/homelab-check/unifi-<site>.env` the same way (for a UniFi OS Server: `UNIFI_HOST=<ip>:11443`) and start `systemctl enable --now homelab-wan@<site>.service`. To watch the link to that site (e.g. Site Magic), add `SITE_PING="<Site>=<ip at that site>"` to `unifi.env`. The account must be a local one whose password works on the controller's own login page; if the log says *Invalid username or password*, try it there first.
+
 ---
 
 ## Part C — Phone notifications and approvals
