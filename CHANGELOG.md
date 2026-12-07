@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.9.1] - 2026-12-07
+### Added
+- „Revino” (rollback) button on update rows for 7 days after an update, with phone approval; `updates.sh check` reports `rollback` per component (LXC snapshot or previous Frigate version).
+### Changed
+- `cleanup` keeps only the last 2 backups (`*.bak*`) of each homelab-check script and homelab systemd unit (`KEEP_BACKUPS`), and removes nano `*.save` files.
+### Fixed
+- Frigate update failed at the config backup on VMs with only `docker-compose` 1.x; it now requires Docker Compose v2 and says how to install it. The rollback hint names the previous version.
+
 ## [1.9.0] - 2026-12-05
 ### Added
 - WAN monitor per site (`homelab-wan@<site>.service`, `unifi-<site>.env`): remote site tile and window with traffic, usage, WAN port, outages and WAN link details.

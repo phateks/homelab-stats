@@ -4,6 +4,8 @@
 #         apt autoremove
 #   LXC:  apt-get clean, jurnal redus la 100M, loguri rotite (*.gz, *.1, *.old) sterse, apoi fstrim ca spatiul sa revina
 #         in thin pool.
+#   Backup-uri (host/all): in $DIR si la unitatile homelab din systemd raman doar ultimele KEEP_BACKUPS (2) copii
+#         *.bak* ale fiecarui fisier; salvarile de urgenta ale lui nano (*.save) se sterg.
 #   Frigate (all, daca FRIGATE_GUEST e un VM cu Frigate in Docker): sterge imaginile vechi (pastreaza curenta + anterioara)
 #         si face fstrim in VM. Altfel VM-urile nu se ating.
 # Iesire: o linie cu ce s-a eliberat (pentru istoricul din card si notificare).
@@ -14,6 +16,18 @@ DIR=${HOMELAB_DIR:-/opt/homelab-check}
 . "$DIR/frigate.sh"
 human(){ numfmt --to=iec --suffix=B $(( $1 * 1024 )) 2>/dev/null || echo "${1}K"; }
 TOTAL=0 PARTS=()
+
+clean_backups(){ # -> numarul de fisiere sterse pe stdout
+  local keep=${KEEP_BACKUPS:-2} d base n=0 f
+  for d in "$DIR" /etc/systemd/system; do
+    for base in $(ls -1 "$d" 2>/dev/null | grep -E '\.bak' | sed -E 's/\.bak.*$//' | sort -u); do
+      [[ $d == /etc/systemd/system && $base != homelab-* ]] && continue
+      while IFS= read -r f; do rm -f -- "$f" && n=$((n + 1)); done < <(ls -1t -- "$d/$base".bak* 2>/dev/null | tail -n +$((keep + 1)))
+    done
+  done
+  for f in "$DIR"/*.save; do [[ -e $f ]] && rm -f -- "$f" && n=$((n + 1)); done
+  echo "$n"
+}
 
 clean_host(){
   local b a gone="" k running keep
@@ -37,9 +51,10 @@ clean_host(){
     DEBIAN_FRONTEND=noninteractive apt-get purge -y "${pk[@]}" >/dev/null 2>&1 || gone+=" (eroare la stergere)"
   fi
   DEBIAN_FRONTEND=noninteractive apt-get autoremove --purge -y >/dev/null 2>&1
+  local nb; nb=$(clean_backups)
   a=$(df -k --output=used / | tail -n1)
   local f=$(( b > a ? b - a : 0 )); TOTAL=$((TOTAL + f))
-  PARTS+=("host $(human $f)${gone:+ (kernel sters:$gone)}")
+  PARTS+=("host $(human $f)${gone:+ (kernel sters:$gone)}$( (( nb > 0 )) && echo " ($nb backup-uri vechi de scripturi sterse)")")
 }
 
 clean_ct(){ local id=$1 f

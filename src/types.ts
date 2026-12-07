@@ -1,4 +1,4 @@
-export const CARD_VERSION = "1.9.0";
+export const CARD_VERSION = "1.9.1";
 
 export type Sev = "ok" | "warn" | "crit";
 
@@ -42,6 +42,8 @@ export interface UpdateItem {
   note?: string;
   has_update?: boolean;
   app_known?: boolean;
+  /** Set when the last update can be undone: when it ran (epoch s) and what you go back to ("snapshot" for containers, the previous version for Frigate). */
+  rollback?: { at: number; to: string };
 }
 
 /** Update care merita buton: versiune noua de aplicatie (la host: orice update Proxmox). Pachetele OS singure = "La zi". */

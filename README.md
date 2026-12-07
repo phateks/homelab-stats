@@ -160,6 +160,16 @@ Results: `/var/log/homelab-check/agy/YYYY-MM-DD.json`, `sensor.homelab_check_hom
 /opt/homelab-check/agy-analyze.sh --force --dry-run   # see exactly what agy would receive
 ```
 
+## Cleanup (Proxmox host, with approval)
+
+The `cleanup` runbook action (**Curăță** in the Actions tab, or proposed by agy in the weekly report) asks for your approval, then:
+
+- **host:** apt cache, journal trimmed to 300 MB, old Proxmox kernels (keeps the running one and one spare), `apt autoremove`, old backups of the homelab-check scripts and homelab systemd units (keeps the last `KEEP_BACKUPS`, default 2, `*.bak*` copies per file) and nano emergency saves (`*.save`);
+- **containers:** apt cache, journal trimmed to 100 MB, rotated logs, then `fstrim` so the space goes back to the thin pool;
+- **Frigate VM** (if `FRIGATE_GUEST` is set): old Frigate images (keeps the running and the previous version), then `fstrim`.
+
+Other VMs and snapshots are never touched. The result says how much was freed.
+
 ## WAN monitor (Proxmox host, optional, UniFi gateways)
 
 `scripts/wan-monitor.sh` runs as `homelab-wan.service` and reads the local API of the UniFi gateway (UCG, UDM, UXG…): traffic every 10 s, the rest every minute. It publishes to MQTT and Home Assistant creates the sensors through discovery:
@@ -209,7 +219,7 @@ For discovered containers the app version is not compared with GitHub, so the **
 
 Methods: `cs`, `apt`, `deb` (ebusd `.deb` from GitHub), `agy`, `notify` (information only, e.g. a VM updated by hand). `UPDATES_EXCLUDE` leaves containers out; `NO_SNAPSHOT` lists containers with host bind mounts, which Proxmox can't snapshot (they update without one). A repository that doesn't answer is skipped after 90 s instead of blocking the check.
 
-The **Update** button publishes a request (`homelab/actions/request`); the runbook turns it into a proposal that needs approval. Container updates take a snapshot first (`pre-update-*`, at most 2 snapshots per guest; manual snapshots are never deleted) and run in the background (`systemd-run`); the result arrives as a phone notification and the report is refreshed. `rollback_ct <id>` (approval) returns a container to its last pre-update snapshot.
+The **Update** button publishes a request (`homelab/actions/request`); the runbook turns it into a proposal that needs approval. Container updates take a snapshot first (`pre-update-*`, at most 2 snapshots per guest; manual snapshots are never deleted) and run in the background (`systemd-run`); the result arrives as a phone notification and the report is refreshed. `rollback_ct <id>` (approval) returns a container to its last pre-update snapshot, and Frigate to the previous version with its saved config. In the card this is the **Revino** button on the update row: it shows for 7 days after an update, when the morning check reports something to go back to.
 
 ## Installation
 

@@ -211,7 +211,7 @@ export const shared = css`
   .urow-ver { color: var(--hc-sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .urow-ver.new { color: var(--hc-warn); }
   .urow-pk { color: var(--hc-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .urow-act { justify-self: end; }
+  .urow-act { justify-self: end; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .btn.sm { padding: 3px 9px; font-size: 11.5px; }
   .btn.warnb { color: var(--hc-warn); border-color: color-mix(in srgb, var(--hc-warn) 45%, transparent); }
   @container (max-width: 520px) {

@@ -536,7 +536,8 @@ export class HomelabStatsCard extends LitElement {
               ${fw.map((f) => firmwareRowTpl(f, this.fwBusy.has(f.entity), (id, e) => this.installFirmware(id, e)))}
               ${upd.slice(0, Math.max(0, 4 - fw.length)).map((u) => {
                 const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
-                return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
+                return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e),
+            pendKeys.has(`rollback_ct:${u.id}`) ? "pending" : this.requested.has(`rollback_ct:${u.id}`) ? "requested" : "idle");
               })}</div>
             ${n > 4 ? html`<div class="muted">+${n - 4} în Acțiuni</div>` : nothing}`
           : html`<div class="muted">Toate componentele sunt la zi.</div>`}

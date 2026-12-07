@@ -433,7 +433,8 @@ export class HomelabStatsDialog extends LitElement {
         ${m.firmware.map((f) => firmwareRowTpl(f, this.pressed.has(f.entity), (id, e) => { e.stopPropagation(); void this.press(id, "update"); }))}
         ${sorted.map((u) => {
           const key = `${u.id === "host" ? "update_host" : "update_ct"}:${u.id === "host" ? "" : u.id}`;
-          return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e));
+          return updateRowTpl(u, this.requested.has(key), pendKeys.has(key), (a, g, e) => this.request(a, g, e),
+            pendKeys.has(`rollback_ct:${u.id}`) ? "pending" : this.requested.has(`rollback_ct:${u.id}`) ? "requested" : "idle");
         })}
       </div>
       ${host?.reboot_needed
@@ -449,7 +450,7 @@ export class HomelabStatsDialog extends LitElement {
           </div>`
         : nothing}
       <div class="muted" style="margin-top:6px">
-        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); la Frigate se salvează config-ul și baza de date, iar dacă noua versiune nu pornește revine singur. Dacă ceva nu merge, poți cere „Revino la snapshot”.
+        Fiecare update cere aprobare. Înainte de update se face un snapshot al containerului (cel mult 2 păstrate); la Frigate se salvează config-ul și baza de date, iar dacă noua versiune nu pornește revine singur. Dacă ceva nu merge, apasă „Revino” pe rândul lui (apare 7 zile după update, cere aprobare).
       </div>
     </div>`;
   }

@@ -109,11 +109,18 @@ cmd_check(){
     # Frigate: versiune noua de tip 0.X (nu doar patch) poate schimba configurarea
     if [[ $method == frigate && $app == true && $(norm "$inst" | cut -d. -f1-2) != $(norm "$latest" | cut -d. -f1-2) ]]; then
       note="versiune majora: citeste release notes (config-ul se poate schimba); la esec revine singur"; fi
+    # revenire posibila dupa ultimul update: LXC la snapshot-ul pre-update, Frigate la versiunea + config-ul salvat
+    local rb=null
+    if [[ $method == frigate ]]; then rb=$(frigate_rollback_info "$id")
+    elif [[ $id != host ]] && pct config "$id" >/dev/null 2>&1; then
+      rb=$(pvesh get "/nodes/$NODE/lxc/$id/snapshot" --output-format json 2>/dev/null | jq -c '[.[] | select(.name|startswith("pre-update-"))] | sort_by(.snaptime) | last | if . then {at:.snaptime, to:"snapshot"} else null end')
+    fi
     local known=true; [[ $DISCOVERED_IDS == *" $id "* ]] && known=false
     out+=("$(jq -nc --arg id "$id" --arg n "$name" --arg m "$method" --arg i "$inst" --arg l "$latest" \
+      --argjson rb "${rb:-null}" \
       --argjson app $app --argjson apt "$apt_n" --argjson sec "$sec_n" --argjson rb $reboot --arg note "$note" --argjson known $known \
       '{id:$id,name:$n,method:$m,status:"ok",installed:$i,latest:$l,app_update:$app,apt:$apt,security:$sec,reboot_needed:$rb,note:$note,
-        has_update:($app or $apt > 0)} + (if $known then {} else {app_known:false} end)')")
+        has_update:($app or $apt > 0)} + (if $known then {} else {app_known:false} end) + (if $rb then {rollback:$rb} else {} end)')")
   done <<<"$COMPONENTS"
   printf '%s\n' "${out[@]}" | jq -sc .
 }

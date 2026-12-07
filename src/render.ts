@@ -245,7 +245,22 @@ export function historyRowTpl(h: ActionLog): TemplateResult {
 export type RequestFn = (action: string, arg: string, ev: Event) => void;
 
 /** One component with its update state and an "Update" button (request -> approval). */
-export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean, onRequest: RequestFn): TemplateResult {
+/** How long after an update the "Revino" button stays on its row. */
+const ROLLBACK_DAYS = 7;
+/** Rollback offer for an update row, when the last update is recent and can be undone. */
+function rollbackTpl(u: UpdateItem, state: "idle" | "requested" | "pending", onRequest: RequestFn): TemplateResult | typeof nothing {
+  const rb = u.rollback;
+  if (!rb || Date.now() / 1000 - rb.at > ROLLBACK_DAYS * 86400) return nothing;
+  const when = shortWhen(new Date(rb.at * 1000).toISOString());
+  const what = rb.to === "snapshot" ? `la starea de dinainte de update-ul din ${when}` : `la ${shortVer(rb.to)} (update din ${when})`;
+  if (state === "pending") return html`<span class="muted">revenire de aprobat</span>`;
+  if (state === "requested") return html`<span class="muted">revenire cerută…</span>`;
+  return html`<button class="btn sm warnb" title=${`Revino ${what}. Cere aprobare.`}
+    @click=${(e: Event) => onRequest("rollback_ct", u.id, e)}><ha-icon icon="mdi:undo-variant"></ha-icon>Revino</button>`;
+}
+
+export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean, onRequest: RequestFn,
+  rollback: "idle" | "requested" | "pending" = "idle"): TemplateResult {
   const app = u.app_update && u.latest ? `${shortVer(u.installed)} → ${shortVer(u.latest)}` : shortVer(u.installed);
   const pk = u.apt ? `${u.apt} pachete${u.security ? ` (${u.security} securitate)` : ""}` : "";
   const manual = u.method === "notify";
@@ -274,6 +289,7 @@ export function updateRowTpl(u: UpdateItem, requested: boolean, pending: boolean
         : html`<button class="btn sm" @click=${(e: Event) => onRequest(action, arg, e)}>
             <ha-icon icon="mdi:update"></ha-icon>Actualizează
           </button>`}
+      ${u.id !== "host" ? rollbackTpl(u, rollback, onRequest) : nothing}
     </span>
   </div>`;
 }
