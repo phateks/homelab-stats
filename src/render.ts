@@ -246,7 +246,7 @@ export type RequestFn = (action: string, arg: string, ev: Event) => void;
 
 /** One component with its update state and an "Update" button (request -> approval). */
 /** How long after an update the "Revino" button stays on its row. */
-const ROLLBACK_DAYS = 7;
+const ROLLBACK_DAYS = 2;
 /** Rollback offer for an update row, when the last update is recent and can be undone. */
 function rollbackTpl(u: UpdateItem, state: "idle" | "requested" | "pending", onRequest: RequestFn): TemplateResult | typeof nothing {
   const rb = u.rollback;

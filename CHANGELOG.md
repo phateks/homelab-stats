@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.9.2] - 2026-12-09
+### Changed
+- The „Revino” button shows for 2 days after an update (was 7).
+
 ## [1.9.1] - 2026-12-07
 ### Added
 - „Revino” (rollback) button on update rows for 7 days after an update, with phone approval; `updates.sh check` reports `rollback` per component (LXC snapshot or previous Frigate version).
